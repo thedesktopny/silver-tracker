@@ -279,6 +279,17 @@ tr.clickable:hover td{background:var(--surface2)}
   .btn{padding:8px 12px;font-size:12.5px}
 }
 @media (max-width:760px){ .lead-grid{grid-template-columns:1fr !important} }
+.tip{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;font-size:12px;font-weight:700;color:var(--ink3);border:1px solid var(--border);cursor:help;position:relative;vertical-align:middle;font-family:Inter,sans-serif;letter-spacing:0;text-transform:none}
+.tip:hover,.tip:focus{color:var(--ink);border-color:var(--ink3);outline:none}
+.tip:hover::after,.tip:focus::after{content:attr(data-tip);position:absolute;left:50%;top:calc(100% + 6px);transform:translateX(-50%);width:max-content;max-width:280px;background:#1e1b2e;color:#fff;font-size:12.5px;font-weight:500;line-height:1.45;padding:8px 10px;border-radius:8px;z-index:500;white-space:normal;text-align:left;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+.shop-table{width:100%;font-size:13px}
+.shop-table th{white-space:nowrap}
+.shop-row{cursor:pointer}
+.shop-row:hover td{background:var(--surface2)}
+.shop-row.open td{background:var(--accent-soft,var(--surface2));border-bottom:none}
+.shop-detail td{background:var(--surface2);padding:14px 16px}
+.shop-chip{font-size:11px;font-weight:700;border:1px solid var(--border);border-radius:10px;padding:1px 8px;white-space:nowrap;color:var(--ink2)}
+.shop-lbl{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--ink3);margin-right:2px}
 </style>
 </head>
 <body>
@@ -306,7 +317,7 @@ tr.clickable:hover td{background:var(--surface2)}
     <div class="sidebar-nav" id="sidebar-nav"></div>
     <div class="sidebar-foot">
       <div class="clk"><span class="live-dot"></span><span id="live-clock">--:--:--</span></div>
-      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-11-17-f</div>
+      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-11-26-a</div>
       <div id="me-label" style="font-size:11px;color:var(--sidebar-text);margin-top:8px;line-height:1.35"></div>
       <button class="logout-btn" onclick="doLogout()">Log Out</button>
     </div>
@@ -503,28 +514,30 @@ const IDLE_ALERT_HOURS = 12;
 const MAX_SESSION_MS = 8*3600*1000;
 
 const NAV_ITEMS = [
+  // Everyday tabs first: Live, Orders, Pipeline, then the rest staff use daily
   {route:'live', label:'Live', icon:'●'},
+  {route:'orders', label:'Orders', icon:'▦'},
   {route:'pipeline', label:'Pipeline', icon:'⇶'},
-  {route:'print', label:'Print Labels', icon:'🏷'},
+  {route:'attention', label:'Needs Attention', icon:'⚠️'},
+  {route:'priority', label:'What to Work On', icon:'🎯'},
+  {route:'hold', label:'On Hold', icon:'⏸️'},
+  {route:'leads', label:'Leads & Calls', icon:'🧲'},
+  {route:'inbox', label:'Inbox', icon:'📬', badge:'inbox-badge'},
+  {route:'kpi', label:'Weekly KPIs', icon:'📊'},
   {route:'reports', label:'Reports', icon:'▤'},
   {route:'insights', label:'Insights', icon:'◆'},
   {route:'ask', label:'Ask Glint', icon:'✨'},
-  {route:'inbox', label:'Inbox', icon:'📬', badge:'inbox-badge'},
-  {route:'leads', label:'Leads & Calls', icon:'🧲'},
-  {route:'priority', label:'What to Work On', icon:'🎯'},
-  {route:'boxes', label:'Boxes', icon:'📦'},
-  {route:'attention', label:'Needs Attention', icon:'⚠️'},
-  {route:'hold', label:'On Hold', icon:'⏸️'},
-  {route:'repairs', label:'Repairs', icon:'🔧'},
-  {route:'timeline', label:'Day Timeline', icon:'🕘'},
-  {route:'production', label:'Production', icon:'📈'},
-  {route:'kpi', label:'Weekly KPIs', icon:'📊'},
-  {route:'inventory', label:'Inventory', icon:'📦'},
+  // Used less often — kept at the bottom
+  {route:'repairs', label:'Repairs', icon:'🔧', sep:true},
   {route:'costs', label:'Costs', icon:'💵'},
-  {route:'orders', label:'Orders', icon:'▦'},
   {route:'history', label:'History', icon:'≡'},
   {route:'workers', label:'Workers', icon:'◐'},
   {route:'labels', label:'Labels', icon:'▭'},
+  {route:'print', label:'Print Labels', icon:'🏷'},
+  {route:'inventory', label:'Inventory', icon:'📦'},
+  {route:'production', label:'Production', icon:'📈'},
+  {route:'timeline', label:'Day Timeline', icon:'🕘'},
+  {route:'boxes', label:'Boxes', icon:'📦'},
   {route:'settings', label:'Settings', icon:'⚙'},
 ];
 
@@ -554,6 +567,42 @@ function esc(s){ return escg(s); }
 function jsstr(s){ return (s==null?'':String(s)).replace(/\\/g,'\\\\').replace(/'/g,"\\'"); }
 function h(route,param){ return '#/'+route+(param!=null?'/'+encodeURIComponent(param):''); }
 
+// One or two plain sentences per page — shown as an ⓘ next to each page title and as
+// the hover text on the menu. Aron approves the wording; edit freely.
+const PAGE_TIPS={
+  live:'Who is working on what right now, and the shop\'s numbers for today.',
+  orders:'Every ticket that still has pieces in the shop — one row per ticket. Tap a row to see its pieces; add a quick note anyone can read.',
+  pipeline:'Every piece by the step it\'s at. Scans move pieces forward on their own; drag a card to move it by hand.',
+  attention:'Only real problems: price changes in RepairDesk, pieces sitting too long, pieces holding up a set, and pieces left behind.',
+  priority:'The order workers should do pieces in. "Send to the floor" publishes this list to the scanners so workers see it.',
+  hold:'Pieces paused on purpose — waiting on the customer, out at a repair place, or being figured out in the shop.',
+  leads:'Calls, texts and quotes from RepairDesk, sorted into new leads, order calls and other — with follow-up dates and notes.',
+  inbox:'Messages and tags for you, and alerts from the rules in Settings.',
+  kpi:'Sales, payments, tax, card fees, labor and profit, week by week (Sunday–Friday). Tap any number to see what it\'s made of.',
+  reports:'Work done per worker and per day for any date range.',
+  insights:'Trends: how fast pieces move, where they wait, and what the shop finished.',
+  ask:'Ask a question in plain words and get an answer from the shop\'s live data.',
+  repairs:'Every trip to an outside repair place — sent, back, cost and who pays.',
+  costs:'What Control Room itself costs to run (AI and database).',
+  history:'Every scan, newest first.',
+  workers:'Who can sign in, their PINs and roles, and what each person may see.',
+  labels:'Every label ever printed.',
+  print:'Print labels for a ticket\'s pieces.',
+  inventory:'Supplies bought, with their cost.',
+  production:'How much work the shop finishes per week, per step and per worker.',
+  timeline:'Each worker\'s day as a bar — what they worked on and the gaps.',
+  boxes:'Packing pieces into boxes for delivery.',
+  settings:'Shop steps, hold places, notifications and other setup.'
+};
+function tipHtml(text){
+  return text?`<span class="tip" tabindex="0" role="button" aria-label="What is this?" data-tip="${esc(text)}">ⓘ</span>`:'';
+}
+// Adds the ⓘ to the page title once the page has drawn
+function addPageTip(route){
+  const t=document.querySelector('#content .page-title');
+  if(!t || t.querySelector('.tip') || !PAGE_TIPS[route]) return;
+  t.insertAdjacentHTML('beforeend',' '+tipHtml(PAGE_TIPS[route]));
+}
 function toast(msg){
   const t=document.getElementById('toast');
   t.textContent=msg; t.classList.add('show');
@@ -764,7 +813,7 @@ let hoodFilter=localStorage.getItem('glint_hood')||'all';
 function setHood(v){
   hoodFilter=v; localStorage.setItem('glint_hood',v);
   if(currentRoute()==='pipeline') renderPipeBody();
-  else if(currentRoute()==='orders') renderOrdersList();
+  else if(currentRoute()==='orders'){ if(ordersView==='shop') shopDraw(); else renderOrdersList(); }
 }
 function hoodSelectHtml(){
   // Always render it. It used to return nothing while tickets were still loading,
@@ -1126,7 +1175,8 @@ function renderSidebar(){
   try{ _attnCount = (typeof attentionCount==='function' && scans.length) ? attentionCount() : 0; }catch(e){ _attnCount=0; }
   try{ _attnCount += priceOpenTickets().length; }catch(e){}
   document.getElementById('sidebar-nav').innerHTML=NAV_ITEMS.filter(n=>canOpen(n.route)).map(n=>
-    `<a class="snav-link ${route===n.route?'active':''}" href="${h(n.route)}" onclick="closeNav()"><span class="snav-icon">${n.icon}</span>${n.label}${n.route==='attention'&&_attnCount?`<span style="margin-left:auto;background:var(--red);color:#fff;font-size:11px;font-weight:800;border-radius:11px;min-width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;padding:0 6px">${_attnCount}</span>`:''}${n.route==='inbox'?`<span id="inbox-badge" style="margin-left:auto;background:var(--gold);color:#fff;font-size:11px;font-weight:800;border-radius:11px;min-width:20px;height:20px;display:${notifUnread?'inline-flex':'none'};align-items:center;justify-content:center;padding:0 6px">${notifUnread||''}</span>`:''}</a>`
+    (n.sep?'<div style="height:1px;background:rgba(255,255,255,.12);margin:8px 10px"></div>':'')+
+    `<a class="snav-link ${route===n.route?'active':''}" href="${h(n.route)}" onclick="closeNav()" title="${esc(PAGE_TIPS[n.route]||'')}"><span class="snav-icon">${n.icon}</span>${n.label}${n.route==='attention'&&_attnCount?`<span style="margin-left:auto;background:var(--red);color:#fff;font-size:11px;font-weight:800;border-radius:11px;min-width:20px;height:20px;display:inline-flex;align-items:center;justify-content:center;padding:0 6px">${_attnCount}</span>`:''}${n.route==='inbox'?`<span id="inbox-badge" style="margin-left:auto;background:var(--gold);color:#fff;font-size:11px;font-weight:800;border-radius:11px;min-width:20px;height:20px;display:${notifUnread?'inline-flex':'none'};align-items:center;justify-content:center;padding:0 6px">${notifUnread||''}</span>`:''}</a>`
   ).join('');
 }
 function startClock(){
@@ -1254,7 +1304,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-11-17-f';
+const APP_VERSION='2026-11-26-a';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -1329,6 +1379,7 @@ const ROUTE_RENDERERS={
 
 function router(){
   const route=currentRoute(), param=currentParam();
+  [60,400,1500].forEach(ms=>setTimeout(()=>{ try{ addPageTip(currentRoute()); }catch(e){} },ms));
   if(!canOpen(route)){ location.replace('#/'+homeRoute()); return; }
   renderSidebar();
   renderBreadcrumb();
@@ -2249,11 +2300,22 @@ function buildPipelineItems(){
   // On way over there, reflect it here so the two systems agree without extra scanning.
   // "Delivered" in RepairDesk is final — the piece leaves production even if some of its
   // steps were never scanned. (On Way / Packed still wait for the work to be finished.)
+  // Pieces delivered while Control Room still had them mid-process = statuses not kept up.
+  // Collected here and listed on the Workers page so compliance can be watched over time.
+  const skipped={};
+  const noteSkip=(it, st0, how)=>{
+    if(st0.fin>=LASTW) return;                                  // work was finished — fine
+    const oid=orderIdOf(it.id);
+    const at=(st0.col==='shop')?'Waiting for shop':(typeof st0.col==='number'?(STAGE_NAMES[st0.col]||'step '+st0.col):String(st0.col||''));
+    const lastScan=[...it.events].filter(e=>e.kind==='start'||e.kind==='stop').sort((a,b)=>new Date(b.t)-new Date(a.t))[0];
+    (skipped[oid]=skipped[oid]||{oid, customer:it.customer||'', how, pieces:[]}).pieces.push({id:it.id, desc:it.desc||'', at, lastAt:it.lastWorkAt||null, lastWorker:lastScan&&lastScan.worker||''});
+  };
   Object.entries(rdStatus||{}).forEach(([itemId,name])=>{
     const stage=rdStatusToStage(name);
     if(!stage) return;
     const it=items[itemId]; if(!it) return;
     const st0=derivePipeState([...it.events].sort((a,b)=>new Date(a.t)-new Date(b.t)));
+    if(stage==='Delivered') noteSkip(it, st0, 'piece marked Delivered in RepairDesk');
     if(stage!=='Delivered' && stageIdxByName(stage)>=DELIV0 && !(st0.fin>=LASTW)){ it.rdStatus=name; return; }   // not finished yet
     externalMove(it, stage, 'RepairDesk', name);
   });
@@ -2262,8 +2324,14 @@ function buildPipelineItems(){
     const nm=t.summary&&t.summary.status&&(t.summary.status.name||t.summary.status);
     if(rdStatusToStage(nm)!=='Delivered') return;
     const oid=getOrderId(t);
-    Object.values(items).forEach(it=>{ if(orderIdOf(it.id)===oid) externalMove(it, 'Delivered', 'RepairDesk', String(nm)); });
+    Object.values(items).forEach(it=>{
+      if(orderIdOf(it.id)!==oid) return;
+      if(!(skipped[oid]&&skipped[oid].pieces.some(p=>p.id===it.id)))
+        noteSkip(it, derivePipeState([...it.events].sort((a,b)=>new Date(a.t)-new Date(b.t))), 'ticket marked Delivered in RepairDesk');
+      externalMove(it, 'Delivered', 'RepairDesk', String(nm));
+    });
   });
+  window._deliveredSkips=Object.values(skipped);
 
   (stageEvents||[]).forEach(e=>{
     // Bookkeeping events (attention dismissals, rework reasons, blocks) are not
@@ -2336,7 +2404,7 @@ function renderPipelinePage(){
           <button class="${pipeView==='board'?'on':''}" onclick="pipeSetView('board')">Board</button>
           <button class="${pipeView==='order'?'on':''}" onclick="pipeSetView('order')">By Order</button>
         </div>
-        ${hoodSelectHtml()}<input class="search" id="pipe-search" placeholder="Search order, customer, item, worker..." oninput="renderPipeBody()"><button class="btn btn-ghost btn-sm" title="Scan a label" onclick="openScanSearch()" style="flex-shrink:0">📷 Scan</button><button class="btn btn-ghost btn-sm" title="Photograph the piece to find its ticket" onclick="photoFindOpen()" style="flex-shrink:0">🔎 Photo</button><button class="btn btn-ghost btn-sm" id="bulk-toggle" onclick="bulkToggle()" style="flex-shrink:0">☑️ Select many</button>
+        ${hoodSelectHtml()}<input class="search" id="pipe-search" placeholder="Search order, customer, item, worker..." oninput="renderPipeBody()"><button class="btn btn-ghost btn-sm" title="Scan a label" onclick="openScanSearch()" style="flex-shrink:0">📷 Scan</button><button class="btn btn-ghost btn-sm" title="Photograph the piece to find its ticket" onclick="photoFindOpen()" style="flex-shrink:0">🔎 Photo</button><button class="btn btn-ghost btn-sm" id="bulk-toggle" onclick="bulkToggle()" style="flex-shrink:0">☑️ Select many</button><button class="btn btn-ghost btn-sm" title="Load the latest scans now (it also refreshes on its own unless you're scrolling)" onclick="pipeRefreshNow()" style="flex-shrink:0">⟳ Refresh</button>
         <select id="pipe-stage" onchange="pipeStage=this.value;renderPipeBody()" style="width:auto;padding:8px 10px;font-size:12.5px">
           <option value="all">All steps</option>
           ${PIPE_COLS.map(c=>`<option value="${c.k}">${c.l}</option>`).join('')}
@@ -2416,7 +2484,8 @@ function renderPipeBody(){
   // The board rebuilds every 15 seconds. Remember where you had scrolled to, or it
   // snaps back to the first column every time and you can never look at later stages.
   const prev=document.getElementById('pipe-board');
-  if(prev) pipeScrollLeft=prev.scrollLeft;
+  if(prev && prev._setup) pipeScrollLeft=prev.scrollLeft;
+  const pageY=window.scrollY;
 
   const list=pipeFilteredItems();
   if(!list.length){ box.innerHTML='<div class="card"><div class="empty">No items match — items appear here once a label is printed or the first scan happens</div></div>'; return; }
@@ -2426,15 +2495,22 @@ function renderPipeBody(){
   setTimeout(()=>{
     pipeBoardSetup();
     const el=document.getElementById('pipe-board');
-    if(el && pipeScrollLeft) el.scrollLeft=pipeScrollLeft;
+    const restore=()=>{ if(el && pipeScrollLeft) el.scrollLeft=pipeScrollLeft; if(pageY) window.scrollTo(0,pageY); };
+    restore(); requestAnimationFrame(restore);
     bulkRenderBar();
     const bt=document.getElementById('bulk-toggle');
     if(bt){ bt.textContent = bulkMode ? '✕ Done selecting' : '☑️ Select many'; bt.className = bulkMode ? 'btn btn-gold btn-sm' : 'btn btn-ghost btn-sm'; }
   },0);
 }
+async function pipeRefreshNow(){
+  toast('Refreshing…');
+  await Promise.allSettled([loadAllScans(), loadStageEvents(), loadExternalStatus()]);
+  pipeUserBusy=0; renderPipeBody(); toast('✅ Up to date');
+}
 // Don't redraw underneath someone who is scrolling or dragging
 function pipeTouch(){ pipeUserBusy=Date.now(); }
-function pipeBusy(){ return (Date.now()-pipeUserBusy) < 20000; }
+// After any scroll, drag or tap on the board, the 15-second refresh waits 3 minutes
+function pipeBusy(){ return (Date.now()-pipeUserBusy) < 180000; }
 function renderPipeBoard(list){
   const cols=PIPE_COLS.filter(c=>pipeShowDelivered || c.k!==DELIV_LAST || list.some(it=>it.col===DELIV_LAST));
   return `<div class="pipe-jump">`+cols.map((c,ci)=>{
@@ -2810,6 +2886,9 @@ function pipeScroll(dir){
 function pipeBoardSetup(){
   const el=document.getElementById('pipe-board'); if(!el || el._setup) return;
   el._setup=true;
+  // Remember the position on every scroll, and hold off the auto-refresh while looking around
+  el.addEventListener('scroll', ()=>{ pipeScrollLeft=el.scrollLeft; pipeTouch(); }, {passive:true});
+  el.addEventListener('touchstart', pipeTouch, {passive:true});
   // Shift + wheel scrolls sideways, and a plain wheel does too when the board has focus
   el.addEventListener('wheel', e=>{
     if(e.shiftKey || Math.abs(e.deltaX)>Math.abs(e.deltaY)) return;   // browser handles it
@@ -4167,23 +4246,31 @@ function renderAttentionPage(){
     delivery:{label:'Delivery stuck', icon:'🚚', hue:'var(--blue)'}
   };
   const counts={}; open.forEach(i=>counts[i.type]=(counts[i.type]||0)+1);
+  const priceN=(()=>{ try{ return priceOpenTickets().length; }catch(e){ return 0; } })();
+  const ATTN_TIPS={
+    all:'Everything below, in order of urgency.',
+    price:'RepairDesk now shows a different price than the one agreed on the ticket — usually RepairDesk resetting custom prices.',
+    stuck:'No movement (no scan or status change) for longer than the time set below — '+(STUCK_HOURS>=24?(STUCK_HOURS/24)+' day'+(STUCK_HOURS/24!==1?'s':''):STUCK_HOURS+'h')+' right now.',
+    set:'The rest of the order is ready, but this piece isn\'t — so the whole set can\'t go out.',
+    behind:'The rest of its order has moved ahead to later steps, but this piece is still at an earlier one.',
+    delivery:'Packed or on its way, but the courier hasn\'t confirmed delivery for a while.'
+  };
   const shown=(attnFilter==='all'?open:open.filter(i=>i.type===attnFilter));
 
   let html=`<div class="page-head">
     <div><div class="page-title">Needs Attention</div><div class="page-sub">Only what's actually going wrong — everything else stays quiet</div></div>
   </div>`;
 
-  html+=`<div class="stat-grid">
-    <div class="stat-tile ${open.length?'alert':''}" onclick="attnSetFilter('all')" style="border-left:4px solid ${open.length?'var(--red)':'var(--green)'}">
-      <div class="stat-num" style="color:${open.length?'var(--red)':'var(--green)'}">${open.length}</div>
-      <div class="stat-label">${open.length?'Open Issues':'All Clear ✓'}</div></div>
-    ${Object.entries(TYPES).map(([k,t])=>`
-      <div class="stat-tile" onclick="attnSetFilter('${k}')" style="border-left:4px solid ${t.hue};${attnFilter===k?'box-shadow:0 0 0 2px '+t.hue:''}">
-        <div class="stat-num" style="color:${t.hue}">${counts[k]||0}</div>
-        <div class="stat-label">${t.icon} ${t.label}</div></div>`).join('')}
-  </div>`;
+  // One tab per kind of problem, so nobody has to scroll past price changes
+  const showPrice=canSeePrices();
+  html+=`<div class="seg" style="margin-bottom:8px;flex-wrap:wrap">
+    <button class="${attnFilter==='all'?'on':''}" onclick="attnSetFilter('all')">All <span style="opacity:.7">${open.length+(showPrice?priceN:0)}</span></button>
+    ${showPrice?`<button class="${attnFilter==='price'?'on':''}" onclick="attnSetFilter('price')">💲 Price changed <span style="opacity:.7">${priceN}</span></button>`:''}
+    ${Object.entries(TYPES).map(([k,t])=>`<button class="${attnFilter===k?'on':''}" onclick="attnSetFilter('${k}')">${t.icon} ${t.label} <span style="opacity:.7">${counts[k]||0}</span></button>`).join('')}
+  </div>
+  <div style="font-size:12.5px;color:var(--ink3);margin-bottom:12px">${esc(ATTN_TIPS[attnFilter]||'')}</div>`;
 
-  html+=priceSectionHtml();
+  if(attnFilter==='price'){ html+=priceSectionHtml(); document.getElementById('content').innerHTML=html; return; }
   html+=`<div class="card" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding:12px 16px">
     <div style="font-size:12.5px;color:var(--ink3)">Flag a piece once it hasn't moved for
       <strong style="color:var(--ink)">${STUCK_HOURS>=24?(STUCK_HOURS/24)+' day'+(STUCK_HOURS/24!==1?'s':''):STUCK_HOURS+'h'}</strong></div>
@@ -4191,11 +4278,10 @@ function renderAttentionPage(){
       ${[24,48,72,168].map(h=>`<button class="${STUCK_HOURS===h?'on':''}" onclick="attnSetStuck(${h})">${h>=168?'1 week':(h/24)+'d'}</button>`).join('')}
     </div>
   </div>`;
-  if(attnFilter!=='all'){
-    html+=`<button class="btn btn-ghost btn-sm" style="margin-bottom:12px" onclick="attnSetFilter('all')">← Show everything</button>`;
-  }
 
-  if(!open.length){
+  if(!shown.length && attnFilter!=='all'){
+    html+='<div class="card"><div class="empty">Nothing in this section right now ✓</div></div>';
+  } else if(!open.length){
     html+=`<div class="card" style="text-align:center;padding:34px;border-color:var(--green);background:var(--green-soft)">
       <div style="font-size:44px;line-height:1">✓</div>
       <div style="font-family:'Outfit',sans-serif;font-size:20px;font-weight:700;margin-top:6px">Nothing needs attention</div>
@@ -4229,6 +4315,7 @@ function renderAttentionPage(){
     }).join('')||'<div class="card"><div class="empty">Nothing in this category</div></div>';
   }
 
+  if(attnFilter==='all' && showPrice && priceN) html+=`<div class="card-label" style="margin:18px 0 8px">💲 Price changed in RepairDesk</div>`+priceSectionHtml();
   if(handled.length){
     html+=`<div class="card"><div class="card-label">Marked as handled (${handled.length})</div>
       ${handled.map(i=>{
@@ -6230,7 +6317,7 @@ function renderPriorityPage(){
   let html=`<div class="page-head">
     <div><div class="page-title">What to Work On</div>
       <div class="page-sub">The order each station should take things in — due date, orders nearly finished, and pieces waiting too long</div></div>
-    <button class="btn btn-gold btn-sm" onclick="saveWorkPriority()">↑ Send to the floor</button>
+    <button class="btn btn-gold btn-sm" onclick="saveWorkPriority()">↑ Send to the floor</button> ${tipHtml('Publishes this order of work to the workers\' scanners, so each worker sees which piece to do next at their station. It also updates on its own every 10 minutes.')}
   </div>
   <div class="card" style="padding:12px 16px">
     <div class="card-label">How the order is decided</div>
@@ -8873,6 +8960,215 @@ async function searchRepairDeskOrders(q){
     }).join('')+
     '<div style="font-size:12px;color:var(--ink3);padding-top:10px">These were not in the loaded list, so they came straight from RepairDesk.</div></div>';
 }
+
+// ========================================================================
+// ORDERS — "what's in the shop": one row per ticket
+// ========================================================================
+// Replaces the spreadsheet Aron built from the RepairDesk export. Every RepairDesk
+// ticket that still has pieces here (not delivered, closed, cancelled or an estimate),
+// one row each: ticket, customer, city, the pieces still in the shop, status, date
+// received, due date and a quick note everyone can see. Tap a row to open it in place.
+// "Received" = the courier pickup date when there is one, otherwise the day the ticket
+// was created. Due dates keep moving; received is what finds the truly old tickets.
+let ordersView=localStorage.getItem('glint_orders_view')||'shop';         // shop | pieces
+let shopF={q:'', status:'all', due:'all', recv:'all', from:'', to:'', sort:'recv'};
+let shopOpen=new Set(), shopLimit=200;
+let orderNotes={}, orderNotesOk=null, _shopPhotos={};
+const SHOP_DONE_RE=/deliver|picked up|closed|cancel|void|refund|estimate|declin/i;
+function setOrdersView(v){ ordersView=v; try{ localStorage.setItem('glint_orders_view',v); }catch(e){} renderOrdersListPage(); }
+async function loadOrderNotes(){
+  try{
+    const r=await sbList('order_notes?select=*&order=created_at.desc&limit=5000',2);
+    orderNotes={}; r.forEach(n=>(orderNotes[n.order_id]=orderNotes[n.order_id]||[]).push(n));
+    orderNotesOk=true;
+  }catch(e){ orderNotesOk=false; }
+}
+function shopTicketStatus(t){ const st=t.summary&&t.summary.status; return st?String(st.name||st):''; }
+function shopReceived(t){
+  const oid=getOrderId(t), pick=orderPickupDate(oid);
+  if(pick) return {d:pick, how:'courier pickup'};
+  const made=kpiDate(t.summary&&t.summary.created_date);
+  return made?{d:made, how:'ticket created'}:{d:null, how:''};
+}
+// The tickets still in the shop, each with the pieces that haven't been delivered
+function shopRows(){
+  let pipe={};
+  try{ pipe=buildPipelineItems().items||{}; }catch(e){}
+  const rows=[];
+  (allTickets||[]).forEach(t=>{
+    const oid=getOrderId(t); if(!oid) return;
+    const status=shopTicketStatus(t);
+    if(SHOP_DONE_RE.test(status)) return;
+    const pieces=piecesOf(oid, t.devices||[]).map(p=>{
+      const it=pipe[p.itemId.toUpperCase()];
+      const rd=p.dev.status&&p.dev.status.name||'';
+      const delivered=(rd && rdStatusToStage(rd)==='Delivered') || (it && typeof it.col==='number' && STAGE_NAMES[it.col]==='Delivered');
+      const at=!it?'Not scanned yet':it.col==='shop'?'Waiting for shop':it.col==='ready'?'Ready':(typeof it.col==='number'?(STAGE_NAMES[it.col]||''):String(it.col||''));
+      return {itemId:p.itemId, name:(p.dev.device&&p.dev.device.name)||p.dev.device_name||'Item', rd, at, delivered, held:!!(window._holdsCache&&window._holdsCache[p.itemId])};
+    }).filter(p=>!p.delivered);
+    if(!pieces.length && (t.devices||[]).length) return;          // everything on it went out
+    const rec=shopReceived(t), due=dueDateFor(oid);
+    const counts={}; pieces.forEach(p=>{ counts[p.name]=(counts[p.name]||0)+1; });
+    const summary=Object.entries(counts).map(([n,k])=>k>1?k+' × '+n:n).join(', ');
+    rows.push({oid, t, customer:getCustomerName(t), city:hoodFor(oid), status:status||'—', pieces, summary,
+               recv:rec.d, recvHow:rec.how, due, notes:orderNotes[oid]||[]});
+  });
+  return rows;
+}
+function shopFiltered(rows){
+  const q=shopF.q.trim().toLowerCase(), day=86400000, now=Date.now();
+  const sod=new Date(); sod.setHours(0,0,0,0);
+  return rows.filter(r=>{
+    if(q && !(r.oid.toLowerCase().includes(q) || r.customer.toLowerCase().includes(q) || (r.city||'').toLowerCase().includes(q) || r.summary.toLowerCase().includes(q))) return false;
+    if(hoodFilter!=='all' && r.city!==hoodFilter) return false;
+    if(shopF.status!=='all' && r.status!==shopF.status) return false;
+    if(shopF.due!=='all'){
+      const d=r.due?new Date(r.due.getFullYear(),r.due.getMonth(),r.due.getDate()):null;
+      if(shopF.due==='none'){ if(d) return false; }
+      else if(!d) return false;
+      else if(shopF.due==='overdue' && !(d<sod)) return false;
+      else if(shopF.due==='week'){ const end=new Date(sod.getTime()+((7-sod.getDay())%7)*day+day); if(!(d<end)) return false; }
+      else if(shopF.due==='7' && !(d>=sod && d<new Date(sod.getTime()+7*day))) return false;
+    }
+    if(shopF.recv!=='all'){
+      const d=r.recv; if(!d) return false;
+      const age=(now-d)/day;
+      if(shopF.recv==='2w' && age>14) return false;
+      if(shopF.recv==='old2w' && age<=14) return false;
+      if(shopF.recv==='old30' && age<=30) return false;
+      if(shopF.recv==='custom'){
+        if(shopF.from && d<new Date(shopF.from+'T00:00:00')) return false;
+        if(shopF.to && d>new Date(shopF.to+'T23:59:59')) return false;
+      }
+    }
+    return true;
+  }).sort((a,b)=>{
+    if(shopF.sort==='due'){ if(!a.due&&!b.due) return 0; if(!a.due) return 1; if(!b.due) return -1; return a.due-b.due; }
+    if(shopF.sort==='ticket') return (parseInt(a.oid.replace(/\D/g,''))||0)-(parseInt(b.oid.replace(/\D/g,''))||0);
+    if(!a.recv&&!b.recv) return 0; if(!a.recv) return 1; if(!b.recv) return -1;
+    return a.recv-b.recv;                                          // oldest received first
+  });
+}
+function ordersViewSeg(){
+  return `<div class="seg" style="flex-shrink:0">
+    <button class="${ordersView==='shop'?'on':''}" onclick="setOrdersView('shop')" title="One row per ticket still in the shop">In the shop</button>
+    <button class="${ordersView==='pieces'?'on':''}" onclick="setOrdersView('pieces')" title="The older view: every order that has been scanned">All orders</button></div>`;
+}
+async function renderShopView(){
+  const opt=(k,l,cur,fn)=>`<button class="btn btn-sm ${cur===k?'btn-gold':'btn-ghost'}" onclick="${fn}('${k}')">${l}</button>`;
+  document.getElementById('content').innerHTML=`
+    <div class="page-head">
+      <div><div class="page-title">Orders</div><div class="page-sub">Every ticket with pieces still in the shop — oldest first. Tap a row to open it.</div></div>
+      <div class="head-actions">${ordersViewSeg()}${hoodSelectHtml()}
+        <input class="search" id="shop-q" placeholder="Search ticket, customer, item…" value="${esc(shopF.q)}" oninput="shopF.q=this.value;shopDraw()"></div>
+    </div>
+    <div class="card" style="padding:12px 16px">
+      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+        <span class="shop-lbl">Received ${tipHtml('The day the courier picked the order up — or, if it came another way, the day the ticket was made. Use it to find the really old tickets; due dates keep moving.')}</span>
+        ${[['all','Any time'],['2w','Last 2 weeks'],['old2w','Older than 2 weeks'],['old30','Older than 30 days'],['custom','Pick dates']].map(([k,l])=>opt(k,l,shopF.recv,'shopSetRecv')).join('')}
+        <span id="shop-custom" style="display:${shopF.recv==='custom'?'inline-flex':'none'};gap:5px;align-items:center">
+          <input type="date" value="${shopF.from}" onchange="shopF.from=this.value;shopDraw()" style="width:auto;padding:5px 8px;font-size:12.5px">
+          <span style="font-size:12px;color:var(--ink3)">to</span>
+          <input type="date" value="${shopF.to}" onchange="shopF.to=this.value;shopDraw()" style="width:auto;padding:5px 8px;font-size:12.5px"></span>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px">
+        <span class="shop-lbl">Due</span>
+        ${[['all','Any'],['overdue','⚠️ Overdue'],['week','By end of week'],['7','Next 7 days'],['none','No date']].map(([k,l])=>opt(k,l,shopF.due,'shopSetDue')).join('')}
+        <span class="shop-lbl" style="margin-left:10px">Status</span>
+        <select id="shop-status" onchange="shopF.status=this.value;shopDraw()" style="width:auto;padding:6px 9px;font-size:12.5px"><option value="all">All</option></select>
+        <span class="shop-lbl" style="margin-left:10px">Sort</span>
+        <select onchange="shopF.sort=this.value;shopDraw()" style="width:auto;padding:6px 9px;font-size:12.5px">
+          ${[['recv','Oldest received first'],['due','Due date'],['ticket','Ticket number']].map(([k,l])=>`<option value="${k}"${shopF.sort===k?' selected':''}>${l}</option>`).join('')}</select>
+      </div>
+    </div>
+    <div id="shop-body"><div class="card"><div class="empty">Loading tickets…</div></div></div>`;
+  if(!allTickets || !allTickets.length){ try{ await ensureTicketsLoaded(); }catch(e){} }
+  if(orderNotesOk===null) await loadOrderNotes();
+  shopDraw();
+}
+function shopSetRecv(k){ shopF.recv=k; const c=document.getElementById('shop-custom'); if(c) c.style.display=k==='custom'?'inline-flex':'none';
+  document.querySelectorAll('#content .card button[onclick^="shopSetRecv"]').forEach(b=>b.className='btn btn-sm '+(b.getAttribute('onclick').includes("'"+k+"'")?'btn-gold':'btn-ghost')); shopDraw(); }
+function shopSetDue(k){ shopF.due=k;
+  document.querySelectorAll('#content .card button[onclick^="shopSetDue"]').forEach(b=>b.className='btn btn-sm '+(b.getAttribute('onclick').includes("'"+k+"'")?'btn-gold':'btn-ghost')); shopDraw(); }
+function shopDraw(){
+  const el=document.getElementById('shop-body'); if(!el) return;
+  const rows=shopRows();
+  // Status list = the statuses these tickets actually have, with counts
+  const sel=document.getElementById('shop-status');
+  if(sel){ const cnt={}; rows.forEach(r=>cnt[r.status]=(cnt[r.status]||0)+1);
+    if(shopF.status!=='all' && !cnt[shopF.status]) cnt[shopF.status]=0;
+    sel.innerHTML='<option value="all">All ('+rows.length+')</option>'+Object.keys(cnt).sort().map(s=>`<option value="${esc(s)}"${shopF.status===s?' selected':''}>${esc(s)} (${cnt[s]})</option>`).join(''); }
+  const list=shopFiltered(rows);
+  const now=Date.now(), fmt=d=>d?d.toLocaleDateString([], {month:'short',day:'numeric'})+(d.getFullYear()!==new Date().getFullYear()?' '+d.getFullYear():''):'—';
+  const age=d=>d?Math.floor((now-d)/86400000):null;
+  el.innerHTML=(orderNotesOk===false?`<div class="card" style="font-size:13px;border-left:4px solid var(--orange)">To save quick notes, run <strong>add-order-notes.sql</strong> in Supabase once, then reload.</div>`:'')+
+    `<div style="font-size:12px;color:var(--ink3);margin:-4px 0 8px">${list.length} ticket${list.length!==1?'s':''} in the shop${list.length!==rows.length?' (of '+rows.length+')':''} · ${list.reduce((a,r)=>a+r.pieces.length,0)} pieces${(!olderTicketsLoaded&&olderTicketsLoading)?' · still loading older tickets…':''}</div>
+    <div class="card" style="padding:0;overflow-x:auto"><table class="shop-table"><thead><tr>
+      <th>Ticket</th><th>Customer</th><th>City</th><th>In the shop</th><th>Status</th><th>Received</th><th>Due</th><th style="min-width:200px">Quick note</th></tr></thead><tbody>
+      ${list.slice(0,shopLimit).map(r=>{
+        const open=shopOpen.has(r.oid), a=age(r.recv), od=r.due&&r.due<new Date(new Date().setHours(0,0,0,0));
+        const last=r.notes[0];
+        const oj=jsstr(r.oid);
+        return `<tr class="shop-row${open?' open':''}" onclick="shopToggle('${oj}')">
+          <td style="font-weight:700;white-space:nowrap">${open?'▾':'▸'} ${esc(r.oid)}</td>
+          <td style="font-weight:600">${esc(r.customer)}</td>
+          <td>${esc(r.city||'—')}</td>
+          <td style="max-width:260px">${esc(r.summary||'—')}${r.pieces.some(p=>p.held)?' <span title="Some pieces are on hold">⏸️</span>':''}</td>
+          <td><span class="shop-chip">${esc(r.status)}</span></td>
+          <td style="white-space:nowrap" title="${esc(r.recvHow)}">${fmt(r.recv)}${a!=null?`<div style="font-size:11px;color:${a>30?'var(--red)':a>14?'var(--orange)':'var(--ink3)'}">${a} day${a!==1?'s':''} ago</div>`:''}</td>
+          <td style="white-space:nowrap;${od?'color:var(--red);font-weight:700':''}">${fmt(r.due)}</td>
+          <td onclick="event.stopPropagation()">
+            ${last?`<div style="font-size:12.5px;line-height:1.35">${esc(last.note)}<div style="font-size:10.5px;color:var(--ink3)">${esc(last.created_by||'')} · ${kpiAgo(last.created_at)}</div></div>`:''}
+            <div style="display:flex;gap:4px;margin-top:3px"><input id="sn-${esc(r.oid)}" placeholder="${last?'Update…':'Add a note…'}" style="padding:4px 7px;font-size:12px" onkeydown="if(event.key==='Enter')shopSaveNote('${oj}')">
+              <button class="btn btn-ghost btn-sm" style="padding:3px 8px" onclick="shopSaveNote('${oj}')">💾</button></div></td>
+        </tr>${open?`<tr class="shop-detail"><td colspan="8">${shopDetailHtml(r)}</td></tr>`:''}`;
+      }).join('')||'<tr><td colspan="8" class="empty">No tickets match</td></tr>'}
+    </tbody></table></div>
+    ${list.length>shopLimit?`<button class="btn btn-ghost btn-sm" onclick="shopLimit+=200;shopDraw()">Show more (${list.length-shopLimit} left)</button>`:''}`;
+}
+function shopDetailHtml(r){
+  const photos=_shopPhotos[r.oid];
+  return `<div style="display:grid;grid-template-columns:minmax(0,1.5fr) minmax(220px,1fr);gap:16px" class="lead-grid">
+    <div>
+      <table style="font-size:13px"><thead><tr><th>Piece</th><th>Where it is</th><th>RepairDesk</th><th></th></tr></thead><tbody>
+      ${r.pieces.map(p=>`<tr><td><div style="font-weight:600">${esc(p.name)}</div><div style="font-size:11px;color:var(--ink3)">${esc(p.itemId)}</div></td>
+        <td>${p.held?'⏸️ On hold':esc(p.at)}</td><td style="font-size:12px;color:var(--ink2)">${esc(p.rd||'—')}</td>
+        <td><span class="clickable" style="font-size:12px" onclick="navigate('${h('item',p.itemId).replace(/'/g,"\\'")}')">Open →</span></td></tr>`).join('')||'<tr><td colspan="4" class="empty">No pieces listed on the ticket yet</td></tr>'}
+      </tbody></table>
+      <div style="margin-top:10px">${photos===undefined?'<span style="font-size:12px;color:var(--ink3)">Loading photos…</span>'
+        :photos.length?`<div class="photo-grid">${photos.slice(0,12).map(u=>`<img src="${esc(u)}" data-full="${esc(u)}" loading="lazy" onclick="lightbox(this.dataset.full)">`).join('')}</div>`
+        :'<span style="font-size:12px;color:var(--ink3)">No photos yet</span>'}</div>
+    </div>
+    <div>
+      <div style="font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--ink3);margin-bottom:6px">NOTES</div>
+      ${r.notes.map(n=>`<div style="padding:6px 0;border-bottom:1px solid var(--border);font-size:13px">${esc(n.note)}<div style="font-size:11px;color:var(--ink3)">${esc(n.created_by||'')} · ${new Date(n.created_at).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</div></div>`).join('')||'<div style="font-size:12.5px;color:var(--ink3)">No notes yet</div>'}
+      <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap">
+        <button class="btn btn-sm" onclick="navigate('${h('order',r.oid).replace(/'/g,"\\'")}')">Open full order</button>
+        ${scanovMeta[r.oid]?`<span style="font-size:12px;color:var(--ink3);align-self:center">🚚 ${esc(scanovStatus[r.oid]||'')}</span>`:''}
+      </div>
+    </div></div>`;
+}
+async function shopToggle(oid){
+  if(shopOpen.has(oid)){ shopOpen.delete(oid); shopDraw(); return; }
+  shopOpen.add(oid); shopDraw();
+  if(_shopPhotos[oid]===undefined){
+    try{
+      const r=await sb('item_images?item_id=like.'+encodeURIComponent(oid+'-%')+'&select=image_url&order=created_at.desc&limit=24');
+      _shopPhotos[oid]=Array.isArray(r)?r.map(x=>x.image_url).filter(Boolean):[];
+    }catch(e){ _shopPhotos[oid]=[]; }
+    if(shopOpen.has(oid)) shopDraw();
+  }
+}
+async function shopSaveNote(oid){
+  const inp=document.getElementById('sn-'+oid);
+  const note=(inp&&inp.value||'').trim(); if(!note){ toast('Type a note first'); return; }
+  const r=await sb('order_notes',{method:'POST',headers:{'Prefer':'return=representation'},body:JSON.stringify({order_id:oid, note, created_by:meName()})});
+  if(!r.ok){ toast('Could not save — run add-order-notes.sql in Supabase'); return; }
+  let row=null; try{ const j=await r.json(); row=Array.isArray(j)?j[0]:j; }catch(e){}
+  (orderNotes[oid]=orderNotes[oid]||[]).unshift(row||{order_id:oid, note, created_by:meName(), created_at:new Date().toISOString()});
+  toast('✅ Note saved'); shopDraw();
+}
+
 // Orders tab filters: RepairDesk status and the date the courier picked the order up
 let ordStatusFilter='all', ordPickFrom='', ordPickTo='', ordPickSort=false;
 function orderRdStatus(oid){
@@ -8887,10 +9183,11 @@ function orderPickupDate(oid){
   return isNaN(d)?null:d;
 }
 function renderOrdersListPage(){
+  if(ordersView==='shop') return renderShopView();
   document.getElementById('content').innerHTML=`
     <div class="page-head">
       <div><div class="page-title">Orders</div><div class="page-sub">Every order, its items, progress, and time</div></div>
-      ${hoodSelectHtml()}<input class="search" id="orders-search" placeholder="Search order, customer, item, worker..." oninput="renderOrdersList()"><button class="btn btn-ghost btn-sm" title="Scan a label" onclick="openScanSearch()" style="flex-shrink:0">📷 Scan</button><button class="btn btn-ghost btn-sm" title="Photograph the piece to find its ticket" onclick="photoFindOpen()" style="flex-shrink:0">🔎 Photo</button>
+      ${ordersViewSeg()}${hoodSelectHtml()}<input class="search" id="orders-search" placeholder="Search order, customer, item, worker..." oninput="renderOrdersList()"><button class="btn btn-ghost btn-sm" title="Scan a label" onclick="openScanSearch()" style="flex-shrink:0">📷 Scan</button><button class="btn btn-ghost btn-sm" title="Photograph the piece to find its ticket" onclick="photoFindOpen()" style="flex-shrink:0">🔎 Photo</button>
     </div>
     <div class="card" style="padding:12px 16px">
       <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
@@ -9908,8 +10205,43 @@ function renderWorkersPage(){
       <div style="font-size:12px;color:var(--ink3);margin-bottom:8px;line-height:1.6">Only you set or change PINs. Give each person theirs privately — it works here and on the scanner.<br><strong>Admin</strong> sees everything (KPIs, money, workers, settings) · <strong>Manager</strong> everything except money — including Leads &amp; Calls (tick <em>Repair costs</em> to also show repair prices) · <strong>Staff</strong> orders, items, tagging and chats · <strong>No access</strong> scanner only. Everyone signs in with their name and PIN.</div>
       <div style="overflow-x:auto"><table id="workers-table"><thead><tr><th>Name</th><th>PIN</th><th>Roles</th><th>Control Room</th><th style="text-align:center">Print Labels</th><th style="text-align:center" title="See repair prices on the Repairs page, without seeing KPIs or other money">Repair costs</th><th></th></tr></thead><tbody></tbody></table></div>
     </div>
+    <div id="skip-log"></div>
   `;
   loadWorkersAndRoles();
+  drawSkipLog();
+}
+// "Delivered without status updates": tickets RepairDesk marked delivered while their
+// pieces were still at an earlier step here — i.e. the shop didn't scan them through.
+let skipLogOpen=false;
+function drawSkipLog(){
+  const el=document.getElementById('skip-log'); if(!el) return;
+  try{ buildPipelineItems(); }catch(e){}
+  const list=(window._deliveredSkips||[]).slice();
+  const lastOf=o=>o.pieces.reduce((m,p)=>p.lastAt&&(!m||p.lastAt>m)?p.lastAt:m,null);
+  list.sort((a,b)=>String(lastOf(b)||'').localeCompare(String(lastOf(a)||'')));
+  const pieces=list.reduce((a,o)=>a+o.pieces.length,0);
+  // Per month (by the last scan on the ticket) and per step the pieces were left at
+  const byMonth={}, byStep={}, byWorker={};
+  list.forEach(o=>{ const d=lastOf(o); const k=d?new Date(d).toLocaleDateString([], {month:'short',year:'numeric'}):'No scans';
+    byMonth[k]=(byMonth[k]||0)+1;
+    o.pieces.forEach(p=>{ byStep[p.at]=(byStep[p.at]||0)+1; if(p.lastWorker) byWorker[p.lastWorker]=(byWorker[p.lastWorker]||0)+1; }); });
+  const chips=obj=>Object.entries(obj).sort((a,b)=>b[1]-a[1]).map(([k,n])=>`<span style="font-size:12px;border:1px solid var(--border);border-radius:10px;padding:2px 9px">${esc(k)} <strong>${n}</strong></span>`).join(' ');
+  el.innerHTML=`<div class="card">
+    <div class="card-label">Delivered without status updates ${tipHtml('Tickets RepairDesk marked as delivered while their pieces were still at an earlier step in Control Room — the pieces were never scanned through. Fewer is better.')}</div>
+    ${!list.length?'<div style="font-size:13px;color:var(--green)">✓ None — every delivered ticket was scanned through.</div>':`
+    <div style="font-size:13px;margin-bottom:8px"><strong>${list.length}</strong> ticket${list.length!==1?'s':''} · ${pieces} piece${pieces!==1?'s':''}</div>
+    <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px">
+      <div><span style="font-size:11px;color:var(--ink3);font-weight:700;margin-right:6px">BY MONTH</span>${chips(byMonth)}</div>
+      <div><span style="font-size:11px;color:var(--ink3);font-weight:700;margin-right:6px">LEFT AT</span>${chips(byStep)}</div>
+      ${Object.keys(byWorker).length?`<div><span style="font-size:11px;color:var(--ink3);font-weight:700;margin-right:6px">LAST SCANNED BY</span>${chips(byWorker)}</div>`:''}
+    </div>
+    <button class="btn btn-ghost btn-sm" onclick="skipLogOpen=!skipLogOpen;drawSkipLog()">${skipLogOpen?'Hide the list':'Show the tickets'}</button>
+    ${skipLogOpen?`<div style="overflow-x:auto;margin-top:10px"><table style="font-size:12.5px"><thead><tr><th>Ticket</th><th>Customer</th><th>Pieces never finished</th><th>Last scan</th></tr></thead><tbody>
+      ${list.map(o=>`<tr><td><span class="clickable" style="font-weight:700" onclick="navigate('${h('order',o.oid).replace(/'/g,"\\'")}')">${esc(o.oid)}</span></td><td>${esc(o.customer||'—')}</td>
+        <td>${o.pieces.map(p=>esc((p.desc||p.id)+' — at '+p.at)).join('<br>')}</td>
+        <td style="white-space:nowrap">${lastOf(o)?new Date(lastOf(o)).toLocaleDateString():'—'}</td></tr>`).join('')}
+    </tbody></table></div>`:''}`}
+  </div>`;
 }
 async function loadWorkersAndRoles(){
   await Promise.allSettled([loadWorkers(), loadRoles()]);   // never let one failure blank the page
