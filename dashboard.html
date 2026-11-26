@@ -317,7 +317,7 @@ tr.clickable:hover td{background:var(--surface2)}
     <div class="sidebar-nav" id="sidebar-nav"></div>
     <div class="sidebar-foot">
       <div class="clk"><span class="live-dot"></span><span id="live-clock">--:--:--</span></div>
-      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-11-26-a</div>
+      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-11-26-b</div>
       <div id="me-label" style="font-size:11px;color:var(--sidebar-text);margin-top:8px;line-height:1.35"></div>
       <button class="logout-btn" onclick="doLogout()">Log Out</button>
     </div>
@@ -1304,7 +1304,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-11-26-a';
+const APP_VERSION='2026-11-26-b';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -6823,7 +6823,9 @@ async function kpiFetchPayments(key){
       const rows=data.results||[];
       let fresh=0;
       rows.forEach(x=>{
-        const id=String(x.id||x.transaction_id||'')||JSON.stringify(x);
+        // The row's "id" is the INVOICE number — a deposit and the balance on one invoice
+        // share it. Only a row identical in every field (the same page sent twice) is a repeat.
+        const id=JSON.stringify(x);
         if(seen.has(id)) return; seen.add(id); fresh++;
         const r=kpiPayRow(x);
         if(r.date && (r.date<s || r.date>=e)) r.skip='dated outside this week';
