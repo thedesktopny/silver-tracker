@@ -317,7 +317,7 @@ tr.clickable:hover td{background:var(--surface2)}
     <div class="sidebar-nav" id="sidebar-nav"></div>
     <div class="sidebar-foot">
       <div class="clk"><span class="live-dot"></span><span id="live-clock">--:--:--</span></div>
-      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-11-26-b</div>
+      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-11-26-d</div>
       <div id="me-label" style="font-size:11px;color:var(--sidebar-text);margin-top:8px;line-height:1.35"></div>
       <button class="logout-btn" onclick="doLogout()">Log Out</button>
     </div>
@@ -685,7 +685,13 @@ async function loadOlderTicketsInBackground(totalPages){
   }catch(e){ /* the recent tickets still work */ }
   olderTicketsLoading=false;
 }
+// Every full ticket fetched anywhere also tells us that customer's group
 async function fetchRD(path, fresh){
+  const d=await fetchRDRaw(path, fresh);
+  if(/^tickets\/\d+/.test(path) && d && d.data && d.data.summary){ try{ rememberGroup(d.data); }catch(e){} }
+  return d;
+}
+async function fetchRDRaw(path, fresh){
   // Public CORS proxies cache aggressively, so anything added to a ticket after the
   // first fetch would keep showing the old version. A changing parameter defeats that.
   if(fresh){ path += (path.includes('?')?'&':'?') + '_t=' + Date.now(); }
@@ -775,33 +781,85 @@ async function resolveTicketId(oid){
   return null; // never guess — wrong data is worse than no data
 }
 function getCustomerName(t){ const s=t.summary; return s&&s.customer?(s.customer.fullName||'Unknown').trim():'Unknown'; }
-// Neighbourhood for an order: the customer group (Monsey, Lakewood, Borough Park…)
-// where one is set, otherwise their city. Used to filter the pipeline and orders.
+// Customer group for an order (Monsey, Lakewood, Borough Park…), used to filter the
+// pipeline and orders. The ticket LIST that loads every ticket leaves the group out —
+// only a full ticket has it — so groups are remembered on this device the first time a
+// full ticket is seen, and the tickets still in the shop are looked up quietly in the
+// background. One lookup covers every other ticket of the same customer.
+let grpCache={o:{},c:{}};
+try{ const g=JSON.parse(localStorage.getItem('glint_grp_cache')||'null'); if(g&&g.o&&g.c) grpCache=g; }catch(e){}
+let _grpSaveT=null;
+function grpSave(){ clearTimeout(_grpSaveT); _grpSaveT=setTimeout(()=>{ try{ localStorage.setItem('glint_grp_cache',JSON.stringify(grpCache)); }catch(e){} },800); }
+function custKeyOf(t){
+  const c=t&&t.summary&&t.summary.customer; if(!c) return '';
+  const id=c.id||c.cid||c.customer_id;
+  if(id) return 'id:'+id;
+  const n=(c.fullName||'').trim().toLowerCase(), ph=String(c.mobile||c.phone||'').replace(/\D/g,'');
+  return n&&ph ? 'np:'+n+'|'+ph : '';
+}
+// Called for every full ticket we fetch, from anywhere in the app
+function rememberGroup(t){
+  const oid=getOrderId(t); if(!oid) return;
+  const g=getCustomerGroup(t)||'-';                 // '-' = looked it up, no group set
+  grpCache.o[oid]=g;
+  const k=custKeyOf(t); if(k && g!=='-') grpCache.c[k]=g;
+  _hoodIdx=null; grpSave();
+}
+function groupOfTicket(t){
+  const oid=getOrderId(t);
+  const g=getCustomerGroup(t) || (oid&&grpCache.o[oid]) || grpCache.c[custKeyOf(t)] || '';
+  return g==='-'?'':g;
+}
+function groupKnown(oid){
+  if(grpCache.o[oid]) return true;
+  const t=(allTickets||[]).find(x=>getOrderId(x)===oid);
+  return !!(t && (getCustomerGroup(t) || grpCache.c[custKeyOf(t)]));
+}
 let _hoodIdx=null;
 function hoodFor(oid){
   if(!_hoodIdx){
     _hoodIdx={};
-    // The printed labels carry the city for every piece and are always loaded, so they
-    // are the reliable source. The ticket LIST often omits group and city — those only
-    // come back on a full ticket fetch — which is why the list was coming up empty.
-    (pipeLabels||[]).forEach(l=>{
-      const o=orderIdOf(l.item_id); const city=(l.city||'').trim();
-      if(o && city && !_hoodIdx[o]) _hoodIdx[o]=city;
-    });
-    (scans||[]).forEach(s=>{
-      const o=orderIdOf(s.item_id); const city=(s.city||'').trim();
-      if(o && city && city!=='undefined' && !_hoodIdx[o]) _hoodIdx[o]=city;
-    });
-    // Tickets we have in full are better still — a group beats a bare city
-    (allTickets||[]).forEach(t=>{
-      const o=getOrderId(t); if(!o) return;
-      const g=(getCustomerGroup(t)||'').trim();
-      const city=(getCustomerCity(t)||'').trim();
-      const best=(g && !/^individual$/i.test(g)) ? g : city;
-      if(best) _hoodIdx[o]=best;
-    });
+    Object.entries(grpCache.o).forEach(([o,g])=>{ if(g&&g!=='-') _hoodIdx[o]=g; });
+    (allTickets||[]).forEach(t=>{ const o=getOrderId(t); if(!o) return; const g=groupOfTicket(t); if(g) _hoodIdx[o]=g; });
   }
   return _hoodIdx[oid]||'';
+}
+// Look up the group of the given orders, a few at a time, then redraw
+let _grpFillBusy=false;
+async function fillGroups(oids){
+  if(_grpFillBusy) return;
+  const todo=[...new Set(oids)].filter(o=>o && !groupKnown(o));
+  if(!todo.length) return;
+  _grpFillBusy=true;
+  let done=0;
+  const redraw=()=>{
+    _hoodIdx=null;
+    try{ refreshHoodSelect(); }catch(e){}
+    try{
+      const a=document.activeElement, typing=a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && a.closest && a.closest('#shop-body');
+      if(currentRoute()==='orders' && ordersView==='shop' && !typing) shopDraw();   // never wipe a note being typed
+    }catch(e){}
+  };
+  const worker=async()=>{
+    while(todo.length){
+      const oid=todo.shift();
+      if(groupKnown(oid)) continue;
+      try{
+        const t=(allTickets||[]).find(x=>getOrderId(x)===oid);
+        const tid=(t&&t.summary&&t.summary.id)||oidMap[oid]||await resolveTicketId(oid);
+        if(tid){ const d=await fetchRD('tickets/'+tid); if(d&&d.data&&!getOrderId(d.data)) grpCache.o[oid]='-'; }
+        else grpCache.o[oid]='-';
+      }catch(e){}
+      if(++done%15===0) redraw();
+    }
+  };
+  try{ await Promise.all([worker(),worker(),worker(),worker()]); }catch(e){}
+  _grpFillBusy=false;
+  redraw();
+}
+// The orders still in the shop — the ones worth knowing the group of
+function fillShopGroups(){
+  try{ fillGroups(shopRows().map(r=>r.oid)); }catch(e){}
 }
 function allHoods(){
   _hoodIdx=null; hoodFor('');
@@ -809,9 +867,10 @@ function allHoods(){
   Object.values(_hoodIdx).forEach(h=>{ if(h) counts[h]=(counts[h]||0)+1; });
   return Object.keys(counts).sort((a,b)=>counts[b]-counts[a]||a.localeCompare(b));
 }
-let hoodFilter=localStorage.getItem('glint_hood')||'all';
+// New storage key: the old one held city names, which no longer match anything
+let hoodFilter=localStorage.getItem('glint_group_filter')||'all';
 function setHood(v){
-  hoodFilter=v; localStorage.setItem('glint_hood',v);
+  hoodFilter=v; localStorage.setItem('glint_group_filter',v);
   if(currentRoute()==='pipeline') renderPipeBody();
   else if(currentRoute()==='orders'){ if(ordersView==='shop') shopDraw(); else renderOrdersList(); }
 }
@@ -819,10 +878,10 @@ function hoodSelectHtml(){
   // Always render it. It used to return nothing while tickets were still loading,
   // so the control simply never appeared. It fills itself in once they arrive.
   const hs=allHoods();
-  return `<select id="hood-select" onchange="setHood(this.value)" title="Filter by area" style="padding:7px 10px;font-size:13px;max-width:180px;flex-shrink:0">
-    <option value="all"${hoodFilter==='all'?' selected':''}>📍 All areas</option>
+  return `<select id="hood-select" onchange="setHood(this.value)" title="Filter by customer group" style="padding:7px 10px;font-size:13px;max-width:180px;flex-shrink:0">
+    <option value="all"${hoodFilter==='all'?' selected':''}>👥 All groups</option>
     ${hs.map(h=>`<option value="${esc(h)}"${hoodFilter===h?' selected':''}>${esc(h)}</option>`).join('')}
-    ${hs.length?'':'<option disabled>loading areas…</option>'}
+    ${hs.length?'':'<option disabled>loading groups…</option>'}
   </select>`;
 }
 // Refill the list once the ticket data lands
@@ -832,9 +891,9 @@ function refreshHoodSelect(){
   const hs=allHoods();
   if(!hs.length) return;
   const cur=sel.value;
-  sel.innerHTML='<option value="all">📍 All areas</option>'+
+  sel.innerHTML='<option value="all">👥 All groups</option>'+
     hs.map(h=>'<option value="'+esc(h)+'">'+esc(h)+'</option>').join('');
-  sel.value=hs.includes(cur)?cur:'all';
+  sel.value=hs.includes(cur)?cur:(hs.includes(hoodFilter)?hoodFilter:'all');
 }
 function getCustomerCity(t){ const s=t.summary; if(s&&s.customer){ return s.customer.city||s.customer.town||''; } return ''; }
 function getCustomerGroup(t){ const s=t.summary; if(s&&s.customer){ return (s.customer.customer_group_name||'').trim(); } return ''; }
@@ -1304,7 +1363,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-11-26-b';
+const APP_VERSION='2026-11-26-d';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -2426,6 +2485,7 @@ function renderPipelinePage(){
   renderPipeBody();
   setTimeout(refreshHoodSelect,300);
   setTimeout(refreshHoodSelect,2500);
+  setTimeout(fillShopGroups,3000);
 }
 function pipeSetView(v){
   pipeView=v;
@@ -8363,20 +8423,56 @@ async function rpSave(id, patch){
   const r=await sb('repairs?id=eq.'+id,{method:'PATCH',headers:{'Prefer':'return=minimal'},body:JSON.stringify(patch)});
   if(!r.ok){
     let why=''; try{ const j=await r.json(); why=j.message||''; }catch(_){}
-    toast(/column/i.test(why)?'Run add-repairs-invoice.sql in Supabase first':('Could not save'+(why?': '+why:'')));
+    toast(/column/i.test(why)?'Run add-repairs-charged.sql in Supabase first':('Could not save'+(why?': '+why:'')));
     return false;
   }
   const row=(repairRows||[]).find(x=>x.id===id); if(row) Object.assign(row, patch);
   return true;
 }
+// Ticking "Updated invoice" also records what went on the customer's invoice for it,
+// so Repairs can show whether those markups cover what Glint pays for its own damage.
+function rpParseMoney(v){ v=String(v==null?'':v).trim(); if(v==='') return null; const n=parseFloat(v.replace(/[^0-9.\-]/g,'')); return isNaN(n)?NaN:n; }
 async function rpToggleInvoice(id){
   const r=(repairRows||[]).find(x=>x.id===id); if(!r) return;
-  const on=!r.invoice_updated;
-  if(!confirm(on?('Mark '+rpPieceName(r)+' ('+r.item_id+') as added to the customer\'s invoice?'+(r.cost!=null?'\n\nRepair cost: '+money(+r.cost):''))
-                :('Undo — this repair is NOT on the invoice yet?'))) return;
-  if(await rpSave(id,{invoice_updated:on, invoice_updated_at:on?new Date().toISOString():null})){
-    toast(on?'✓ Marked as on the invoice':'Marked as not on the invoice'); drawRepairs();
+  if(r.invoice_updated){
+    if(!confirm('Undo — this repair is NOT on the invoice yet?')) return;
+    if(await rpSave(id,{invoice_updated:false, invoice_updated_at:null})){ toast('Marked as not on the invoice'); drawRepairs(); }
+    return;
   }
+  rpInvoiceAsk(r);
+}
+function rpInvoiceAsk(r){
+  withPriceMoney(()=>{
+    const bg=document.createElement('div');
+    bg.style.cssText='position:fixed;inset:0;background:rgba(18,20,28,.7);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px';
+    bg.innerHTML='<div style="background:var(--surface);border-radius:16px;padding:22px;max-width:400px;width:100%">'+
+      '<div style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--ink3)">Updated invoice</div>'+
+      '<div style="font-size:18px;font-weight:800;margin:4px 0 2px">'+esc(rpPieceName(r))+'</div>'+
+      '<div style="font-size:12px;color:var(--ink3)">'+esc(r.item_id)+(rpCustomer(r)?' · '+esc(rpCustomer(r)):'')+'</div>'+
+      '<div style="display:flex;justify-content:space-between;margin-top:14px;font-size:13.5px"><span>Repair cost (what we paid)</span><strong>'+(r.cost!=null?money(+r.cost):'—')+'</strong></div>'+
+      '<div style="font-size:12px;color:var(--ink3);margin:14px 0 5px">Added to the customer\'s invoice $</div>'+
+      '<input id="ri-amt" inputmode="decimal" value="'+(r.charged!=null?esc(String(r.charged)):'')+'" placeholder="e.g. '+(r.cost!=null?(Math.round(+r.cost*1.5)):'60')+'" style="width:100%;padding:10px;font-size:16px">'+
+      '<div id="ri-diff" style="font-size:12.5px;margin-top:6px;min-height:18px"></div>'+
+      '<div id="ri-err" style="color:var(--red);font-size:12.5px;min-height:16px"></div>'+
+      '<div style="display:flex;gap:8px;margin-top:8px"><button id="ri-ok" class="btn btn-gold" style="flex:1">✓ It\'s on the invoice</button><button id="ri-no" class="btn btn-ghost">Cancel</button></div></div>';
+    document.body.appendChild(bg);
+    const amt=bg.querySelector('#ri-amt'), diff=bg.querySelector('#ri-diff');
+    const show=()=>withPriceMoney(()=>{ const n=rpParseMoney(amt.value);
+      if(n==null||isNaN(n)||r.cost==null){ diff.textContent=''; return; }
+      const m=n-(+r.cost);
+      diff.innerHTML=m>=0?'<span style="color:var(--green);font-weight:700">Markup '+money(m)+'</span>'
+                         :'<span style="color:var(--red);font-weight:700">⚠️ '+money(-m)+' less than we paid</span>'; });
+    amt.oninput=show; show(); setTimeout(()=>amt.focus(),50);
+    amt.onkeydown=e=>{ if(e.key==='Enter') bg.querySelector('#ri-ok').click(); };
+    bg.querySelector('#ri-no').onclick=()=>bg.remove();
+    bg.querySelector('#ri-ok').onclick=async()=>{
+      const n=rpParseMoney(amt.value);
+      if(n==null||isNaN(n)||n<0){ bg.querySelector('#ri-err').textContent='Enter the amount added to the invoice (0 if nothing).'; return; }
+      if(await rpSave(r.id,{invoice_updated:true, invoice_updated_at:new Date().toISOString(), charged:n})){
+        bg.remove(); toast('✓ Marked as on the invoice'); drawRepairs();
+      }
+    };
+  });
 }
 // "2026-10-14T14:12" for a date-time box, in local time
 function rpLocalInput(iso){
@@ -8408,6 +8504,7 @@ function rpEdit(id){
     '<div style="'+lab+'">Cost</div><input id="re-cost" inputmode="decimal" value="'+(r.cost!=null?esc(String(r.cost)):'')+'" placeholder="'+(r.back_at?'e.g. 45.00':'leave empty until it comes back')+'" style="width:100%;padding:9px">'+
     (r.back_at?'<div style="'+lab+'">Note from when it came back</div><textarea id="re-note" rows="2" style="width:100%">'+esc(r.back_note||'')+'</textarea>':'')+
     '<label style="display:flex;gap:8px;align-items:center;margin-top:14px;font-size:13.5px;font-weight:600;cursor:pointer"><input type="checkbox" id="re-inv"'+(r.invoice_updated?' checked':'')+'> Updated invoice — the repair charge is on the customer\'s invoice</label>'+
+    '<div style="'+lab+'">Added to the customer\'s invoice $ <span style="opacity:.7">(customer-pays repairs)</span></div><input id="re-charged" inputmode="decimal" value="'+(r.charged!=null?esc(String(r.charged)):'')+'" placeholder="e.g. 60.00" style="width:100%;padding:9px">'+
     '<div style="'+lab+'">Add more photos <span style="opacity:.7">(optional)</span></div><input type="file" id="re-photos" accept="image/*" multiple style="width:100%">'+
     '<div id="re-err" style="color:var(--red);font-size:12.5px;min-height:18px;margin-top:8px"></div>'+
     '<div style="display:flex;gap:8px;margin-top:6px"><button id="re-ok" class="btn btn-gold" style="flex:1">Save changes</button><button id="re-no" class="btn btn-ghost">Cancel</button></div>'+
@@ -8426,8 +8523,12 @@ function rpEdit(id){
     const payerV=bg.querySelector('input[name=re-payer]:checked').value;
     const causeV=payerV==='glint'?bg.querySelector('#re-cause').value:'';
     if(payerV==='glint' && !causeV){ err.textContent='Choose whose damage it was (or Not sure).'; return; }
+    const charged=rpParseMoney(bg.querySelector('#re-charged').value);
+    if(charged!=null && (isNaN(charged)||charged<0)){ err.textContent='The invoice amount must be a number.'; return; }
     const patch={reason, payer:payerV, caused_by:causeV||null, cost,
                  invoice_updated:bg.querySelector('#re-inv').checked};
+    if(charged!==(r.charged!=null?+r.charged:null)) patch.charged=charged;
+    if(payerV==='customer' && patch.invoice_updated && charged==null){ err.textContent='Ticked as on the invoice — enter how much was added.'; return; }
     if(patch.invoice_updated!==!!r.invoice_updated) patch.invoice_updated_at=patch.invoice_updated?new Date().toISOString():null;
     if(sentV) patch.sent_at=new Date(sentV).toISOString();
     if(backEl && backEl.value) patch.back_at=new Date(backEl.value).toISOString();
@@ -8452,6 +8553,29 @@ function rpEdit(id){
     if(await rpSave(id, patch)){ bg.remove(); toast('✓ Repair updated'); await loadRepairs(); drawRepairs(); }
     else { btn.disabled=false; btn.textContent='Save changes'; }
   };
+}
+// Section 11: does what customers pay on top cover what Glint pays for its own damage?
+// Uses whatever dates and filters are set above.
+function rpMarkupCard(rows){
+  const glint=rows.filter(r=>r.payer==='glint' && r.cost!=null);
+  const cust=rows.filter(r=>r.payer==='customer' && r.invoice_updated && r.charged!=null && r.cost!=null);
+  const missing=rows.filter(r=>r.payer==='customer' && r.invoice_updated && r.charged==null).length;
+  const notYet=rows.filter(r=>rpNeedsInvoice(r)).length;
+  if(!glint.length && !cust.length && !missing) return '';
+  const gCost=glint.reduce((a,r)=>a+(+r.cost),0);
+  const cCost=cust.reduce((a,r)=>a+(+r.cost),0), cCharged=cust.reduce((a,r)=>a+(+r.charged),0);
+  const markup=cCharged-cCost, net=markup-gCost, okay=net>=0;
+  const row=(l,v,st)=>'<div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--border);font-size:13.5px"><span>'+l+'</span><strong style="'+(st||'')+'">'+v+'</strong></div>';
+  return '<div class="card" style="border-left:4px solid '+(okay?'var(--green)':'var(--red)')+'">'+
+    '<div class="card-label">Repairs cost vs. markup '+tipHtml('For the dates and filters set above. Markup = what went on customers\' invoices minus what we paid for those repairs. The goal is for that markup to cover what Glint pays for its own damage.')+'</div>'+
+    '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:4px 28px">'+
+      '<div>'+row('Customer repairs on invoices', cust.length)+row('We paid for them', money(cCost))+row('Added to their invoices', money(cCharged))+row('Markup', money(markup), 'color:'+(markup>=0?'var(--green)':'var(--red)'))+'</div>'+
+      '<div>'+row('Glint-paid repairs', glint.length)+row('Glint paid', money(gCost), 'color:var(--orange)')+
+        '<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 0 2px;font-size:15px"><span style="font-weight:700">'+(okay?'✅ Markup covers it':'⚠️ Markup falls short')+'</span><strong style="font-size:20px;color:'+(okay?'var(--green)':'var(--red)')+'">'+(okay?'+':'−')+money(Math.abs(net))+'</strong></div></div>'+
+    '</div>'+
+    ((missing||notYet)?'<div style="font-size:12px;color:var(--ink3);margin-top:8px">Not counted yet: '+
+      [missing?'<span class="clickable" onclick="rpSet(\'inv\',\'done\')">'+missing+' ticked without an amount</span>':'', notYet?'<span class="clickable" onclick="rpSet(\'inv\',\'todo\')">'+notYet+' not on the invoice yet</span>':''].filter(Boolean).join(' · ')+'</div>':'')+
+  '</div>';
 }
 async function renderRepairsPage(){
   document.getElementById('content').innerHTML=
@@ -8527,6 +8651,7 @@ function _drawRepairsInner(){
           '<div class="stat-label">Not on invoice yet'+(todo.length?' · '+money(todo.reduce((a,r)=>a+(+r.cost||0),0)):'')+'</div></div>'; })()+
     '</div>'+
 
+    rpMarkupCard(rows)+
     (()=>{ const g=rows.filter(r=>r.payer==='glint'); if(!g.length) return '';
       const by={}; g.forEach(r=>{ const k=r.caused_by||'Not recorded'; (by[k]=by[k]||{n:0,cost:0,open:0}); by[k].n++; by[k].cost+=(+r.cost||0); if(r.cost==null) by[k].open++; });
       return '<div class="card"><div class="card-label">Glint-paid damage by worker</div>'+
@@ -8554,7 +8679,10 @@ function _drawRepairsInner(){
           '<td style="font-weight:700">'+(r.cost!=null?money(+r.cost):'—')+'</td>'+
           '<td style="white-space:nowrap">'+(
             r.payer!=='customer' ? '<span style="color:var(--ink3)">'+(r.payer==='glint'?'—':'decide who pays')+'</span>'
-            : r.invoice_updated ? '<button class="btn btn-ghost btn-sm" style="color:var(--green);font-weight:700" title="'+(r.invoice_updated_at?'Marked '+fmtDate(r.invoice_updated_at):'')+'" onclick="rpToggleInvoice('+r.id+')">✓ Updated</button>'
+            : r.invoice_updated ? (r.charged==null
+                ? '<button class="btn btn-ghost btn-sm" style="color:var(--orange);font-weight:700" title="Ticked before amounts were kept — add what went on the invoice" onclick="rpInvoiceAsk((repairRows||[]).find(x=>x.id==='+r.id+'))">✓ Updated · add $</button>'
+                : '<button class="btn btn-ghost btn-sm" style="color:var(--green);font-weight:700" title="'+(r.invoice_updated_at?'Marked '+fmtDate(r.invoice_updated_at):'')+' — tap to undo" onclick="rpToggleInvoice('+r.id+')">✓ '+money(+r.charged)+'</button>'+
+                  (r.cost!=null?'<div style="font-size:11px;font-weight:700;color:'+((+r.charged-r.cost)>=0?'var(--green)':'var(--red)')+'">'+((+r.charged-r.cost)>=0?'+':'−')+money(Math.abs(+r.charged-r.cost))+'</div>':''))
             : r.back_at ? '<button class="btn btn-sm" style="background:var(--red);color:#fff" onclick="rpToggleInvoice('+r.id+')">Add to invoice</button>'
             : '<span style="color:var(--ink3)" title="Once it comes back with a cost">not back yet</span>'
           )+'</td>'+
@@ -8968,7 +9096,7 @@ async function searchRepairDeskOrders(q){
 // ========================================================================
 // Replaces the spreadsheet Aron built from the RepairDesk export. Every RepairDesk
 // ticket that still has pieces here (not delivered, closed, cancelled or an estimate),
-// one row each: ticket, customer, city, the pieces still in the shop, status, date
+// one row each: ticket, customer, customer group, the pieces still in the shop, status, date
 // received, due date and a quick note everyone can see. Tap a row to open it in place.
 // "Received" = the courier pickup date when there is one, otherwise the day the ticket
 // was created. Due dates keep moving; received is what finds the truly old tickets.
@@ -9012,7 +9140,7 @@ function shopRows(){
     const rec=shopReceived(t), due=dueDateFor(oid);
     const counts={}; pieces.forEach(p=>{ counts[p.name]=(counts[p.name]||0)+1; });
     const summary=Object.entries(counts).map(([n,k])=>k>1?k+' × '+n:n).join(', ');
-    rows.push({oid, t, customer:getCustomerName(t), city:hoodFor(oid), status:status||'—', pieces, summary,
+    rows.push({oid, t, customer:getCustomerName(t), group:hoodFor(oid), groupKnown:groupKnown(oid), status:status||'—', pieces, summary,
                recv:rec.d, recvHow:rec.how, due, notes:orderNotes[oid]||[]});
   });
   return rows;
@@ -9021,8 +9149,8 @@ function shopFiltered(rows){
   const q=shopF.q.trim().toLowerCase(), day=86400000, now=Date.now();
   const sod=new Date(); sod.setHours(0,0,0,0);
   return rows.filter(r=>{
-    if(q && !(r.oid.toLowerCase().includes(q) || r.customer.toLowerCase().includes(q) || (r.city||'').toLowerCase().includes(q) || r.summary.toLowerCase().includes(q))) return false;
-    if(hoodFilter!=='all' && r.city!==hoodFilter) return false;
+    if(q && !(r.oid.toLowerCase().includes(q) || r.customer.toLowerCase().includes(q) || (r.group||'').toLowerCase().includes(q) || r.summary.toLowerCase().includes(q))) return false;
+    if(hoodFilter!=='all' && r.group!==hoodFilter) return false;
     if(shopF.status!=='all' && r.status!==shopF.status) return false;
     if(shopF.due!=='all'){
       const d=r.due?new Date(r.due.getFullYear(),r.due.getMonth(),r.due.getDate()):null;
@@ -9087,6 +9215,8 @@ async function renderShopView(){
   if(!allTickets || !allTickets.length){ try{ await ensureTicketsLoaded(); }catch(e){} }
   if(orderNotesOk===null) await loadOrderNotes();
   shopDraw();
+  fillShopGroups();
+  setTimeout(fillShopGroups,8000);     // again once the older tickets have arrived
 }
 function shopSetRecv(k){ shopF.recv=k; const c=document.getElementById('shop-custom'); if(c) c.style.display=k==='custom'?'inline-flex':'none';
   document.querySelectorAll('#content .card button[onclick^="shopSetRecv"]').forEach(b=>b.className='btn btn-sm '+(b.getAttribute('onclick').includes("'"+k+"'")?'btn-gold':'btn-ghost')); shopDraw(); }
@@ -9106,7 +9236,7 @@ function shopDraw(){
   el.innerHTML=(orderNotesOk===false?`<div class="card" style="font-size:13px;border-left:4px solid var(--orange)">To save quick notes, run <strong>add-order-notes.sql</strong> in Supabase once, then reload.</div>`:'')+
     `<div style="font-size:12px;color:var(--ink3);margin:-4px 0 8px">${list.length} ticket${list.length!==1?'s':''} in the shop${list.length!==rows.length?' (of '+rows.length+')':''} · ${list.reduce((a,r)=>a+r.pieces.length,0)} pieces${(!olderTicketsLoaded&&olderTicketsLoading)?' · still loading older tickets…':''}</div>
     <div class="card" style="padding:0;overflow-x:auto"><table class="shop-table"><thead><tr>
-      <th>Ticket</th><th>Customer</th><th>City</th><th>In the shop</th><th>Status</th><th>Received</th><th>Due</th><th style="min-width:200px">Quick note</th></tr></thead><tbody>
+      <th>Ticket</th><th>Customer</th><th>Group</th><th>In the shop</th><th>Status</th><th>Received</th><th>Due</th><th style="min-width:200px">Quick note</th></tr></thead><tbody>
       ${list.slice(0,shopLimit).map(r=>{
         const open=shopOpen.has(r.oid), a=age(r.recv), od=r.due&&r.due<new Date(new Date().setHours(0,0,0,0));
         const last=r.notes[0];
@@ -9114,7 +9244,7 @@ function shopDraw(){
         return `<tr class="shop-row${open?' open':''}" onclick="shopToggle('${oj}')">
           <td style="font-weight:700;white-space:nowrap">${open?'▾':'▸'} ${esc(r.oid)}</td>
           <td style="font-weight:600">${esc(r.customer)}</td>
-          <td>${esc(r.city||'—')}</td>
+          <td>${r.group?esc(r.group):r.groupKnown?'<span style="color:var(--ink3)">—</span>':'<span style="color:var(--ink3)" title="Looking it up in RepairDesk…">…</span>'}</td>
           <td style="max-width:260px">${esc(r.summary||'—')}${r.pieces.some(p=>p.held)?' <span title="Some pieces are on hold">⏸️</span>':''}</td>
           <td><span class="shop-chip">${esc(r.status)}</span></td>
           <td style="white-space:nowrap" title="${esc(r.recvHow)}">${fmt(r.recv)}${a!=null?`<div style="font-size:11px;color:${a>30?'var(--red)':a>14?'var(--orange)':'var(--ink3)'}">${a} day${a!==1?'s':''} ago</div>`:''}</td>
