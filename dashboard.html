@@ -317,7 +317,7 @@ tr.clickable:hover td{background:var(--surface2)}
     <div class="sidebar-nav" id="sidebar-nav"></div>
     <div class="sidebar-foot">
       <div class="clk"><span class="live-dot"></span><span id="live-clock">--:--:--</span></div>
-      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-11-30-a</div>
+      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-11-30-d</div>
       <div id="me-label" style="font-size:11px;color:var(--sidebar-text);margin-top:8px;line-height:1.35"></div>
       <button class="logout-btn" onclick="doLogout()">Log Out</button>
     </div>
@@ -1363,7 +1363,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-11-30-a';
+const APP_VERSION='2026-11-30-d';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -1485,8 +1485,10 @@ async function loadExternalStatus(){
     let newest=null;
     rows.forEach(r=>{
       if(r.source==='scanovator'){
+        // Rows saved before Nov 30 2026 were matched to the wrong ticket — ignore them
+        if(!(r.meta && r.meta.v===SCANOV_V)) return;
         scanovStatus[r.key]=r.status;
-        if(r.meta) scanovMeta[r.key]=r.meta;
+        scanovMeta[r.key]=r.meta;
       } else if(r.source==='repairdesk'){
         rdStatus[r.key]=r.status;
       }
@@ -1494,8 +1496,8 @@ async function loadExternalStatus(){
     });
     lastExternalSync=newest;
     try{
-      localStorage.setItem('glint_scanov',JSON.stringify(scanovStatus));
-      localStorage.setItem('glint_scanov_meta',JSON.stringify(scanovMeta));
+      localStorage.setItem('glint_scanov2',JSON.stringify(scanovStatus));
+      localStorage.setItem('glint_scanov_meta2',JSON.stringify(scanovMeta));
       localStorage.setItem('glint_rd_status',JSON.stringify(rdStatus));
     }catch(e){}
   }catch(e){ /* table may not exist yet — the manual sync still works */ }
@@ -2319,41 +2321,11 @@ function buildPipelineItems(){
     const cur=(now0.col==='shop')?-1:(now0.col==='ready'?LASTW:now0.col);
     const workDone = now0.fin>=LASTW;   // every work stage finished
 
-    // Scanovator runs BOTH legs: collecting a piece from the customer, and delivering
-    // it back. A "Delivered" on the inbound leg means it arrived at the shop, not at
-    // the customer. Work can't be delivered before it's finished, so a delivery status
-    // on an unfinished piece is treated as the collection run and recorded, not applied.
-    // Two things mark a courier record as the INBOUND collection:
-    //   1. the shop work isn't finished yet, or
-    //   2. the courier's run happened BEFORE the shop finished — you cannot deliver a
-    //      finished piece before it was finished. This second test matters because the
-    //      collection record stays on the order forever, so without it every piece
-    //      wrongly closed the moment its work was completed.
-    if(who==='Scanovator' && target>=DELIV0){
-      const meta=scanovMeta[orderIdOf(it.id)]||{};
-      const courierAt=meta.when?new Date(String(meta.when).replace(' ','T')):null;
-      const lastWorkAt=it.lastWorkAt?new Date(it.lastWorkAt):null;
-      const beforeWorkEnded = courierAt && lastWorkAt && !isNaN(courierAt) && courierAt < lastWorkAt;
-      if(!workDone || beforeWorkEnded){
-        it.scanovStatus=raw;
-        it.scanovInbound=true;
-        return;
-      }
-    }
-
+    // (Scanovator's pickup run never gets here — only its delivery run maps to a stage.)
     if(typeof cur==='number' && cur>=target) { if(who==='Scanovator') it.scanovStatus=raw; else it.rdStatus=raw; return; }
     it.events.push({t:new Date().toISOString(), kind:'override', stage, worker:who});
     if(who==='Scanovator') it.scanovStatus=raw; else it.rdStatus=raw;
   };
-
-  Object.entries(scanovStatus||{}).forEach(([oid,name])=>{
-    const stage=scanovToStage(name);
-    if(!stage) return;
-    Object.values(items).forEach(it=>{
-      if(orderIdOf(it.id)!==oid) return;
-      externalMove(it, stage, 'Scanovator', name);
-    });
-  });
 
   // RepairDesk is the authority on delivery. If a piece is marked Delivered / Picked up /
   // On way over there, reflect it here so the two systems agree without extra scanning.
@@ -2388,6 +2360,32 @@ function buildPipelineItems(){
       if(!(skipped[oid]&&skipped[oid].pieces.some(p=>p.id===it.id)))
         noteSkip(it, derivePipeState([...it.events].sort((a,b)=>new Date(a.t)-new Date(b.t))), 'ticket marked Delivered in RepairDesk');
       externalMove(it, 'Delivered', 'RepairDesk', String(nm));
+    });
+  });
+  // Scanovator. Only the DELIVERY run moves pieces: Delivered is final (like RepairDesk);
+  // With driver / On Way wait until the work is finished. The pickup run only labels the
+  // piece ("In the shop", "Collected"…).
+  Object.entries(scanovStatus||{}).forEach(([oid,name])=>{
+    const stage=scanovToStage(name);
+    const mine=Object.values(items).filter(it=>orderIdOf(it.id)===oid).sort((a,b)=>String(a.id).localeCompare(String(b.id),undefined,{numeric:true}));
+    // Pieces RepairDesk already calls Delivered use up their share of the courier's list first
+    const rdDel=it=>rdStatusToStage(rdStatus[it.id]||'')==='Delivered';
+    const keys=scanovDeliveredKeys(oid, mine.filter(rdDel).concat(mine.filter(it=>!rdDel(it))).map(it=>({key:it.id, name:it.desc||''})));
+    const onRun=new Set(); { const m=scanovMeta[oid]||{}; const left={};
+      ((m.delivery&&m.delivery.items)||[]).forEach(x=>{ const k=scanovNameKey(x.name); left[k]=(left[k]||0)+x.qty; });
+      mine.forEach(it=>{ const k=scanovNameKey(it.desc); if(left[k]>0){ left[k]--; onRun.add(it.id); } }); }
+    mine.forEach(it=>{
+      it.scanovStatus=name;
+      it.scanovInbound=!stage;
+      if(!stage) return;
+      // A partial delivery only moves the pieces that were on it
+      if(stage==='Delivered' && !keys.has(it.id)){ it.scanovStatus='In the shop (rest of the order delivered)'; it.scanovInbound=true; return; }
+      if(stage!=='Delivered' && !onRun.has(it.id)) return;
+      const st0=derivePipeState([...it.events].sort((a,b)=>new Date(a.t)-new Date(b.t)));
+      if(stage==='Delivered'){
+        if(!(skipped[oid]&&skipped[oid].pieces.some(p=>p.id===it.id))) noteSkip(it, st0, 'delivered by Scanovator');
+      } else if(!(st0.fin>=LASTW)) return;
+      externalMove(it, stage, 'Scanovator', name);
     });
   });
   window._deliveredSkips=Object.values(skipped);
@@ -2601,7 +2599,7 @@ function renderPipeBoard(list){
           <div class="pc-name">${esc(it.desc||it.id)}</div>
           <div class="pc-id">${esc(it.id)} · ${esc(orderIdOf(it.id))}</div>
           ${it.customer?`<div class="pc-cust">${esc(it.customer)}</div>`:''}
-          ${it.scanovStatus?`<div style="font-size:10.5px;color:var(--blue);font-weight:700;margin-top:3px">🚚 ${it.scanovInbound?'Collected — brought in':esc(it.scanovStatus)}</div>`:''}
+          ${it.scanovStatus?`<div style="font-size:10.5px;color:var(--blue);font-weight:700;margin-top:3px">🚚 ${esc(it.scanovStatus)}</div>`:''}
           ${(()=>{ const hh=(window._holdsCache||{})[it.id]; if(!hh) return '';
             const k=holdKindOf(hh.kind);
             return `<div style="font-size:10.5px;color:${k.hue};font-weight:700;margin-top:3px">⏸️ ${k.icon} on hold</div>`; })()}
@@ -3198,7 +3196,7 @@ function itemPipeCardHtml(itemId){
     ${(it.scanovStatus||it.rdStatus)?`<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px">
       ${it.scanovStatus?(()=>{
         const m=scanovMeta[orderIdOf(it.id)]||{};
-        return `<span style="background:var(--blue-soft,#eff6ff);color:var(--blue);font-size:11.5px;font-weight:700;padding:5px 11px;border-radius:20px">🚚 ${it.scanovInbound?'Collected from customer':'Scanovator: '+esc(it.scanovStatus)}${m.driver?' · '+esc(m.driver):''}${m.when?' · '+fmtDate(m.when):''}</span>`
+        return `<span style="background:var(--blue-soft,#eff6ff);color:var(--blue);font-size:11.5px;font-weight:700;padding:5px 11px;border-radius:20px">🚚 Scanovator: ${esc(it.scanovStatus)}${m.pickup&&m.when?' · picked up '+fmtDate(String(m.when).replace(' ','T')):''}${m.deliveredAt?' · delivered '+fmtDate(String(m.deliveredAt).replace(' ','T')):''}${m.driver?' · '+esc(m.driver):''}</span>`
           + (()=>{ const n=scanovMediaFor(orderIdOf(it.id)).filter(x=>x.kind!=='link').length;
               return n?` <button onclick="event.stopPropagation();scanovView('${jsstr(orderIdOf(it.id))}')" style="display:inline-flex;align-items:center;gap:5px;background:var(--surface2);color:var(--ink);font-size:11.5px;font-weight:700;padding:5px 11px;border-radius:20px;border:none;cursor:pointer;margin-left:6px">📷 Courier photos (${n})</button>`:''; })();
       })():''}
@@ -4820,8 +4818,10 @@ function rdStatusToStage(name){
   const s=String(name||'').toLowerCase();
   if(!s) return null;
   if(/on way|scanovator|in transit|out for/.test(s)) return 'On Way';   // courier has it, not delivered yet
-  if(/picked up by|collected/.test(s)) return 'Picked Up';
-  if(/deliver|picked up/.test(s)) return 'Delivered';
+  // "Picked up" in RepairDesk = the courier COLLECTED it from the customer — it's in the
+  // shop now. Only a customer collecting it themselves counts as gone.
+  if(/picked up by (the )?customer|customer picked/.test(s)) return 'Delivered';
+  if(/deliver/.test(s)) return 'Delivered';
   if(/pack/.test(s)) return 'Packed';
   // Deliberately NOT mapping "Ready" / "Done - Wait. Spec." — those are set by whoever
   // edits the ticket and were jumping items past work that hadn't happened. Our scans win.
@@ -5037,8 +5037,8 @@ function renderAskPage(){
 // ========================================================================
 // SCANOVATOR — delivery status pulled in and applied to the pipeline
 // ========================================================================
-let scanovStatus=JSON.parse(localStorage.getItem('glint_scanov')||'{}');
-let scanovMeta=JSON.parse(localStorage.getItem('glint_scanov_meta')||'{}');   // driver, receipt link, timestamps   // orderId -> status text
+let scanovStatus=JSON.parse(localStorage.getItem('glint_scanov2')||'{}');
+let scanovMeta=JSON.parse(localStorage.getItem('glint_scanov_meta2')||'{}');   // driver, receipt link, timestamps   // orderId -> status text
 
 // Their field names aren't documented in what we've seen, so find the status
 // wherever it sits rather than assuming one shape.
@@ -5105,7 +5105,9 @@ function scanovMediaFor(oid){
   return list.sort((a,b)=>String(a.when||'').localeCompare(String(b.when||'')));
 }
 // Pickup or delivery: anything before the first scan in the shop came in with the piece
-function scanovLegOf(oid, when){
+function scanovLegOf(oid, when, ref){
+  if(/^PI/i.test(ref||'')) return 'Pickup';
+  if(/^DE/i.test(ref||'')) return 'Delivery';
   if(!when) return '';
   let first=null;
   (scans||[]).forEach(s=>{ if(orderIdOf(s.item_id)===oid){ const t=new Date(s.created_at); if(!first||t<first) first=t; } });
@@ -5116,7 +5118,7 @@ function scanovLegOf(oid, when){
 function scanovMediaHtml(oid){
   const media=scanovMediaFor(oid);
   if(!media.length) return '';
-  const label=x=>{ const leg=scanovLegOf(oid,x.when);
+  const label=x=>{ const leg=x.leg==='pickup'?'Pickup':x.leg==='delivery'?'Delivery':scanovLegOf(oid,x.when,x.ref);
     return [leg, x.when?fmtDate(String(x.when).replace(' ','T')):'', x.driver].filter(Boolean).join(' · '); };
   const pics=media.filter(x=>x.kind==='image'), vids=media.filter(x=>x.kind==='video'), links=media.filter(x=>x.kind==='link');
   let h=`<div class="card-label" style="margin-top:14px">🚚 Courier Photos &amp; Videos — Scanovator (${pics.length+vids.length})</div>`;
@@ -5154,16 +5156,76 @@ function scanovFindOrderId(obj){
   }
   return null;
 }
-// Their wording -> our pipeline step
+// Scanovator runs TWO jobs per ticket, both labelled with OUR ticket number:
+//   PI1154P1 = pickup from the customer for T-1154   (finished = it's in the shop)
+//   DE1154P1 = delivery back to the customer         (finished = it left the shop)
+// (P1/P2 = package.) Checked against real tickets on Nov 30 2026. RepairDesk's internal
+// ticket id must NOT be used — it's about two higher, so it hit a neighbouring order.
+const SCANOV_V=2;
+const SCANOV_LABEL={
+  pickup:  {scheduled:'Pickup scheduled', onway:'Pickup on way', picked:'Collected', done:'In the shop', failed:'Pickup failed'},
+  delivery:{scheduled:'Delivery scheduled', picked:'With driver', onway:'On Way', done:'Delivered', failed:'Delivery failed'}
+};
+function scanovRun(o){
+  const m=/^(PI|DE)(\d+)P(\d+)$/i.exec(String(o&&o.order_id||'').trim()); if(!m) return null;
+  const has=v=>v!==null&&v!==undefined&&String(v).trim()!=='';
+  const leg=m[1].toUpperCase()==='PI'?'pickup':'delivery';
+  let state, rank;
+  if(Number(o.returned)>0){ state='failed'; rank=0; }
+  else if(has(o.actually_delivered)){ state='done'; rank=4; }
+  else if(leg==='pickup'){ if(Number(o.picked)>0){state='picked';rank=3;} else if(has(o.route_started)){state='onway';rank=2;} else {state='scheduled';rank=1;} }
+  else { if(has(o.route_started)){state='onway';rank=3;} else if(Number(o.picked)>0){state='picked';rank=2;} else {state='scheduled';rank=1;} }
+  const when=String(has(o.actually_delivered)?o.actually_delivered:has(o.route_started)?o.route_started:(o.createdAtIso||''));
+  return {leg, oid:'T-'+m[2], ref:String(o.order_id), state, rank, when, driver:o.driver_name||'', receipt:o.receipt_url||'', items:scanovProducts(o)};
+}
+// The pieces on a run, e.g. [{name:'Candle Tray', qty:1}] — same names as RepairDesk.
+// Deliveries are often PARTIAL (some pieces still at repair), so this decides which
+// pieces actually left, not the whole ticket.
+function scanovProducts(o){
+  let p=o&&o.products;
+  if(typeof p==='string'){ try{ p=JSON.parse(p); }catch(e){ p=null; } }
+  if(!Array.isArray(p)) return [];
+  return p.map(x=>({name:String((x&&(x.description||x.name))||'').trim(), qty:Math.max(1,parseInt(x&&x.quantity,10)||1)})).filter(x=>x.name);
+}
+function scanovNameKey(n){ return String(n||'').split(' — ')[0].trim().toLowerCase(); }
+// All the runs for one ticket -> one status + the details of each leg
+function scanovSummarize(runs, media){
+  const best=leg=>runs.filter(r=>r.leg===leg).sort((a,b)=>b.rank-a.rank||String(b.when).localeCompare(String(a.when)))[0]||null;
+  const p=best('pickup'), d=best('delivery'), main=d||p;
+  if(!main) return null;
+  const leg=r=>r?{ref:r.ref, state:r.state, when:r.when, driver:r.driver, items:r.items||[]}:null;
+  // Everything delivered so far, across every finished delivery run
+  const deliveredItems=[];
+  runs.filter(r=>r.leg==='delivery'&&r.state==='done').forEach(r=>(r.items||[]).forEach(x=>deliveredItems.push(x)));
+  return {status:SCANOV_LABEL[main.leg][main.state], meta:{
+    v:SCANOV_V, pickup:leg(p), delivery:leg(d), deliveredItems,
+    when: p&&(p.state==='done'||p.state==='picked') ? p.when : null,      // pickup date: starts the due-date clock
+    deliveredAt: d&&d.state==='done' ? d.when : null,
+    ref:main.ref, driver:main.driver, receipt:main.receipt, media:(media||[]).slice(-40)}};
+}
+// Courier says the ticket's pieces are with us (collected and not delivered back)
+function scanovInShop(oid){
+  const m=scanovMeta[oid]; if(!m||m.v!==SCANOV_V) return null;
+  if(m.pickup && (m.pickup.state==='done'||m.pickup.state==='picked')) return true;
+  if(m.pickup && /scheduled|onway|failed/.test(m.pickup.state)) return false;   // still at the customer
+  return null;
+}
+// Which of these pieces did the courier deliver? Matched by name and count against the
+// finished delivery runs. pieces = [{key, name}] → Set of keys delivered.
+function scanovDeliveredKeys(oid, pieces){
+  const m=scanovMeta[oid]; const out=new Set();
+  if(!m||m.v!==SCANOV_V||!Array.isArray(m.deliveredItems)||!m.deliveredItems.length) return out;
+  const left={}; m.deliveredItems.forEach(x=>{ const k=scanovNameKey(x.name); left[k]=(left[k]||0)+x.qty; });
+  pieces.forEach(p=>{ const k=scanovNameKey(p.name); if(left[k]>0){ left[k]--; out.add(p.key); } });
+  return out;
+}
+// Their wording -> our pipeline step. Only the DELIVERY run moves pieces; the pickup
+// run just says the piece arrived.
 function scanovToStage(name){
-  const s=String(name||'').toLowerCase();
-  if(!s) return null;
-  // Order matters: several of these words overlap, so test the most specific first.
-  if(/returned|refused|failed/.test(s)) return null;   // came back — do NOT mark delivered
-  if(/delivered|completed|dropped ?off|received by|signed by|signature/.test(s)) return 'Delivered';
-  if(/out for|on way|en route|in transit|on route|delivering/.test(s)) return 'On Way';
-  if(/picked ?up|collected|scanned in|driver assigned|dispatch|accepted|at facility|in depot/.test(s)) return 'Picked Up';
-  if(/packed|ready|label|created|pending pickup|awaiting/.test(s)) return 'Packed';
+  const s=String(name||'');
+  if(s==='Delivered') return 'Delivered';
+  if(s==='On Way') return 'On Way';
+  if(s==='With driver') return 'Picked Up';
   return null;
 }
 
@@ -5171,24 +5233,17 @@ function scanovToStage(name){
 // We ask for our own numbering too, in case some orders were entered that way.
 let scanovRefMap=JSON.parse(localStorage.getItem('glint_scanov_refs')||'{}');   // theirRef -> our T-####
 function scanovRefsFor(oid){
-  const plain=String(oid).replace(/^T-?/i,'');
-  const tid=oidMap[oid];                       // RepairDesk internal id, e.g. T-1160 -> 1162
-  const refs=[String(oid), plain];
-  [plain, tid].filter(Boolean).forEach(n=>{
-    for(let pkg=1; pkg<=2; pkg++) refs.push('PI'+n+'P'+pkg);
-  });
-  return [...new Set(refs.filter(Boolean))];
+  const n=String(oid).replace(/\D/g,''); if(!n) return [];
+  return ['PI'+n+'P1','PI'+n+'P2','DE'+n+'P1','DE'+n+'P2'];
 }
 function scanovIdVariants(oids){
   const out=[];
   oids.forEach(o=>{
     scanovRefsFor(o).forEach(r=>{
       out.push(r);
-      scanovRefMap[r]=String(o);              // remember which of ours each ref belongs to
     });
   });
-  try{ localStorage.setItem('glint_scanov_refs', JSON.stringify(scanovRefMap)); }catch(e){}
-  return [...new Set(out)].slice(0,200);
+  return [...new Set(out)];
 }
 // Match a returned id back to our T-#### order
 function scanovMatchOurOrder(returnedId, ourOrders){
@@ -5267,36 +5322,36 @@ async function scanovFetch(orderIds){
   return d;
 }
 
-// Pull status for orders that aren't finished yet
+// Pull both courier runs for the tickets still open here
 async function scanovSync(silent){
   try{
-    const {items}=buildPipelineItems();
-    const oids=[...new Set(Object.values(items)
-      .filter(it=>it.col!==DELIV_LAST)
-      .map(it=>orderIdOf(it.id)))].filter(Boolean).slice(0,75);
-    if(!oids.length){ if(!silent) toast('Nothing open to check'); return; }
-    const d=await scanovFetch(scanovIdVariants(oids));
-    const list=Array.isArray(d)?d:(d.data||d.orders||d.results||[]);
-    const ourSet=new Set(oids);
+    const oids=new Set();
+    try{ const {items}=buildPipelineItems(); Object.values(items).filter(it=>it.col!==DELIV_LAST).forEach(it=>oids.add(orderIdOf(it.id))); }catch(e){}
+    try{ shopRows().forEach(r=>oids.add(r.oid)); }catch(e){}
+    const list0=[...oids].filter(o=>/^T-\d+$/i.test(o)).slice(0,150);
+    if(!list0.length){ if(!silent) toast('Nothing open to check'); return; }
+    const refs=scanovIdVariants(list0), runs={}, media={};
+    for(let i=0;i<refs.length;i+=200){
+      const d=await scanovFetch(refs.slice(i,i+200));
+      const list=Array.isArray(d)?d:(d.data||d.orders||d.results||[]);
+      (Array.isArray(list)?list:[]).forEach(o=>{
+        const r=scanovRun(o); if(!r || !oids.has(r.oid)) return;
+        (runs[r.oid]=runs[r.oid]||[]).push(r);
+        const prev=(media[r.oid]=media[r.oid]||((scanovMeta[r.oid]&&scanovMeta[r.oid].media)||[]).slice());
+        scanovFindMedia(o,{ref:r.ref, leg:r.leg, when:r.when, driver:r.driver}).forEach(x=>{ if(!prev.some(y=>y.url===x.url)) prev.push(x); });
+      });
+    }
     let found=0;
-    (Array.isArray(list)?list:[]).forEach(o=>{
-      const raw=scanovFindOrderId(o), st=scanovFindStatus(o);
-      if(!raw||!st) return;
-      const ours=scanovMatchOurOrder(raw, ourSet);
-      if(ours){
-        scanovStatus[ours]=st; found++;
-        const prev=scanovMeta[ours]||{};
-        const when=scanovFindWhen(o);
-        const merged=(Array.isArray(prev.media)?prev.media:[]).slice();
-        scanovFindMedia(o,{ref:raw, when, driver:scanovFindDriver(o)}).forEach(x=>{ if(!merged.some(y=>y.url===x.url)) merged.push(x); });
-        const newer=!prev.when||String(when||'')>=String(prev.when);
-        scanovMeta[ours]=Object.assign({}, prev, newer?{ref:raw, driver:scanovFindDriver(o), receipt:scanovFindReceipt(o), when}:{}, {media:merged.slice(-40)});
-      }
+    list0.forEach(oid=>{
+      const sum=runs[oid]?scanovSummarize(runs[oid], media[oid]):null;
+      if(sum){ scanovStatus[oid]=sum.status; scanovMeta[oid]=sum.meta; found++; }
+      else { delete scanovStatus[oid]; delete scanovMeta[oid]; }
     });
-    localStorage.setItem('glint_scanov',JSON.stringify(scanovStatus));
-    try{ localStorage.setItem('glint_scanov_meta',JSON.stringify(scanovMeta)); }catch(e){}
+    localStorage.setItem('glint_scanov2',JSON.stringify(scanovStatus));
+    try{ localStorage.setItem('glint_scanov_meta2',JSON.stringify(scanovMeta)); }catch(e){}
     if(!silent) toast(found?('✓ Updated '+found+' order'+(found!==1?'s':'')+' from Scanovator'):'No matching orders came back');
     if(currentRoute()==='pipeline' && !pipeBusy()) renderPipeBody();
+    else if(currentRoute()==='orders' && ordersView==='shop'){ const a=document.activeElement; if(!(a&&a.closest&&a.closest('#shop-body'))) shopDraw(); }
   }catch(e){ if(!silent) toast('Scanovator: '+(e.message||e)); }
 }
 
@@ -9104,7 +9159,9 @@ let ordersView=localStorage.getItem('glint_orders_view')||'shop';         // sho
 let shopF={q:'', status:'all', due:'all', recv:'all', from:'', to:'', sort:'recv'};
 let shopOpen=new Set(), shopLimit=200;
 let orderNotes={}, orderNotesOk=null, _shopPhotos={};
-const SHOP_DONE_RE=/deliver|picked up|closed|cancel|void|refund|estimate|declin/i;
+// Finished or never-started work. The ticket LIST has no ticket status, so this is
+// checked on each piece's own RepairDesk status as well ("Estimate" = never ordered).
+const SHOP_DONE_RE=/deliver|closed|cancel|void|refund|estimate|declin|^\s*payment r/i;
 function setOrdersView(v){ ordersView=v; try{ localStorage.setItem('glint_orders_view',v); }catch(e){} renderOrdersListPage(); }
 async function loadOrderNotes(){
   try{
@@ -9122,6 +9179,7 @@ function shopReceived(t){
 }
 // The tickets still in the shop, each with the pieces that haven't been delivered
 function shopRows(){
+  shopRows.waiting=[];
   let pipe={};
   try{ pipe=buildPipelineItems().items||{}; }catch(e){}
   const rows=[];
@@ -9129,18 +9187,37 @@ function shopRows(){
     const oid=getOrderId(t); if(!oid) return;
     const status=shopTicketStatus(t);
     if(SHOP_DONE_RE.test(status)) return;
-    const pieces=piecesOf(oid, t.devices||[]).map(p=>{
+    const courier=scanovInShop(oid);                 // true = with us · false = not here (delivered / not collected yet)
+    const sm=scanovMeta[oid]||{};
+    const pcs0=piecesOf(oid, t.devices||[]);
+    // RepairDesk's own Delivered pieces take their share of the courier's list first
+    const rdDone=pcs0.filter(p=>{ const r=p.dev.status&&p.dev.status.name||''; return rdStatusToStage(r)==='Delivered'||SHOP_DONE_RE.test(r); });
+    const courierKeys=scanovDeliveredKeys(oid, rdDone.concat(pcs0.filter(p=>!rdDone.includes(p))).map(p=>({key:p.itemId, name:(p.dev.device&&p.dev.device.name)||p.dev.device_name||''})));
+    const pieces=pcs0.map(p=>{
       const it=pipe[p.itemId.toUpperCase()];
       const rd=p.dev.status&&p.dev.status.name||'';
-      const delivered=(rd && rdStatusToStage(rd)==='Delivered') || (it && typeof it.col==='number' && STAGE_NAMES[it.col]==='Delivered');
+      const delivered=courierKeys.has(p.itemId) || (rd && (rdStatusToStage(rd)==='Delivered' || SHOP_DONE_RE.test(rd))) || (it && typeof it.col==='number' && STAGE_NAMES[it.col]==='Delivered');
+      // Not in the shop yet: the courier hasn't collected it, and nobody here has scanned it
+      const scanned=!!(it && it.events && it.events.some(e=>e.kind==='start'||e.kind==='stop'||e.kind==='finish'));
+      const notYet=!scanned && courier!==true && (courier===false || /schedul\w* pick ?up|pick ?up schedul|awaiting pick ?up/i.test(rd));
       const at=!it?'Not scanned yet':it.col==='shop'?'Waiting for shop':it.col==='ready'?'Ready':(typeof it.col==='number'?(STAGE_NAMES[it.col]||''):String(it.col||''));
-      return {itemId:p.itemId, name:(p.dev.device&&p.dev.device.name)||p.dev.device_name||'Item', rd, at, delivered, held:!!(window._holdsCache&&window._holdsCache[p.itemId])};
+      return {itemId:p.itemId, name:(p.dev.device&&p.dev.device.name)||p.dev.device_name||'Item', rd, at, delivered, notYet, held:!!(window._holdsCache&&window._holdsCache[p.itemId])};
     }).filter(p=>!p.delivered);
     if(!pieces.length && (t.devices||[]).length) return;          // everything on it went out
+    // Pieces with no RepairDesk status on an old ticket whose other pieces are all done
+    // are leftovers, not work in the shop
+    { const made=kpiDate(t.summary&&t.summary.created_date);
+      if(made && (Date.now()-made)/86400000>60 && pieces.every(p=>!p.rd) && (t.devices||[]).some(d=>d.status&&d.status.name)) return; }
+    // Nothing collected yet → it belongs in "Waiting for pickup", not in the shop
+    if(pieces.length && pieces.every(p=>p.notYet)){ shopRows.waiting.push({oid, t, customer:getCustomerName(t), group:hoodFor(oid), pieces, courier:scanovStatus[oid]||'', rd:pieces[0].rd}); return; }
     const rec=shopReceived(t), due=dueDateFor(oid);
     const counts={}; pieces.forEach(p=>{ counts[p.name]=(counts[p.name]||0)+1; });
     const summary=Object.entries(counts).map(([n,k])=>k>1?k+' × '+n:n).join(', ');
-    rows.push({oid, t, customer:getCustomerName(t), group:hoodFor(oid), groupKnown:groupKnown(oid), status:status||'—', pieces, summary,
+    // No ticket status in the list → show what its pieces say (most common first)
+    let shown=status;
+    if(!shown){ const c={}; pieces.forEach(p=>{ if(p.rd) c[p.rd.trim()]=(c[p.rd.trim()]||0)+1; });
+      shown=Object.keys(c).sort((a,b)=>c[b]-c[a]).slice(0,2).join(' / '); }
+    rows.push({oid, t, customer:getCustomerName(t), group:hoodFor(oid), groupKnown:groupKnown(oid), status:shown||'—', pieces, summary,
                recv:rec.d, recvHow:rec.how, due, notes:orderNotes[oid]||[]});
   });
   return rows;
@@ -9232,6 +9309,18 @@ async function renderShopView(){
   shopDraw();
   fillShopGroups();
   setTimeout(fillShopGroups,8000);     // again once the older tickets have arrived
+}
+// Tickets whose pieces haven't been collected from the customer yet
+let shopWaitOpen=false;
+function shopWaitingHtml(){
+  let w=(shopRows.waiting||[]);
+  const q=shopF.q.trim().toLowerCase();
+  if(q) w=w.filter(r=>r.oid.toLowerCase().includes(q)||r.customer.toLowerCase().includes(q));
+  if(!w.length) return '';
+  return `<div class="card"><div class="card-label clickable" onclick="shopWaitOpen=!shopWaitOpen;shopDraw()">${shopWaitOpen?'▾':'▸'} 🚚 Waiting for pickup — not in the shop yet (${w.length}) ${tipHtml('Tickets made, but the courier hasn\'t collected the pieces yet (Scanovator pickup not done, or RepairDesk says Schedule Pickup). They move up into the list once collected or scanned here.')}</div>`+
+    (shopWaitOpen||q? w.map(r=>`<div class="clickable" style="display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--border)" onclick="navigate('${h('order',r.oid).replace(/'/g,"\\'")}')">
+      <div><span style="font-weight:700">${esc(r.oid)}</span> · <span style="font-weight:600">${esc(r.customer)}</span>${r.group?` <span style="font-size:11.5px;color:var(--ink3)">· ${esc(r.group)}</span>`:''}
+        <div style="font-size:11.5px;color:var(--ink3)">${r.pieces.length} piece${r.pieces.length!==1?'s':''} · ${esc(r.courier||r.rd||'')}</div></div><span style="color:var(--ink3)">›</span></div>`).join('') : '')+'</div>';
 }
 // Tickets that match the search but aren't in the shop (delivered, closed, estimate…)
 let _shopRdQ='', _shopRdT=null, _shopRdFound={};
@@ -9331,6 +9420,7 @@ function shopDraw(){
       }).join('')||'<tr><td colspan="8" class="empty">'+(shopF.q.trim()?'No ticket in the shop matches':'No tickets match')+'</td></tr>'}
     </tbody></table></div>
     ${shopF.q.trim()?shopElsewhereHtml(shopF.q.trim(), rows):''}
+    ${shopWaitingHtml()}
     ${list.length>shopLimit?`<button class="btn btn-ghost btn-sm" onclick="shopLimit+=200;shopDraw()">Show more (${list.length-shopLimit} left)</button>`:''}`;
 }
 function shopDetailHtml(r){
@@ -9339,7 +9429,7 @@ function shopDetailHtml(r){
     <div>
       <table style="font-size:13px"><thead><tr><th>Piece</th><th>Where it is</th><th>RepairDesk</th><th></th></tr></thead><tbody>
       ${r.pieces.map(p=>`<tr><td><div style="font-weight:600">${esc(p.name)}</div><div style="font-size:11px;color:var(--ink3)">${esc(p.itemId)}</div></td>
-        <td>${p.held?'⏸️ On hold':esc(p.at)}</td><td style="font-size:12px;color:var(--ink2)">${esc(p.rd||'—')}</td>
+        <td>${p.held?'⏸️ On hold':p.notYet?'🚚 Not collected yet':esc(p.at)}</td><td style="font-size:12px;color:var(--ink2)">${esc(p.rd||'—')}</td>
         <td><span class="clickable" style="font-size:12px" onclick="navigate('${h('item',p.itemId).replace(/'/g,"\\'")}')">Open →</span></td></tr>`).join('')||'<tr><td colspan="4" class="empty">No pieces listed on the ticket yet</td></tr>'}
       </tbody></table>
       <div style="margin-top:10px">${photos===undefined?'<span style="font-size:12px;color:var(--ink3)">Loading photos…</span>'
