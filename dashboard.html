@@ -317,7 +317,7 @@ tr.clickable:hover td{background:var(--surface2)}
     <div class="sidebar-nav" id="sidebar-nav"></div>
     <div class="sidebar-foot">
       <div class="clk"><span class="live-dot"></span><span id="live-clock">--:--:--</span></div>
-      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-11-30-d</div>
+      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-11-30-f</div>
       <div id="me-label" style="font-size:11px;color:var(--sidebar-text);margin-top:8px;line-height:1.35"></div>
       <button class="logout-btn" onclick="doLogout()">Log Out</button>
     </div>
@@ -1363,7 +1363,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-11-30-d';
+const APP_VERSION='2026-11-30-f';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -5327,7 +5327,7 @@ async function scanovSync(silent){
   try{
     const oids=new Set();
     try{ const {items}=buildPipelineItems(); Object.values(items).filter(it=>it.col!==DELIV_LAST).forEach(it=>oids.add(orderIdOf(it.id))); }catch(e){}
-    try{ shopRows().forEach(r=>oids.add(r.oid)); }catch(e){}
+    try{ shopRows().forEach(r=>oids.add(r.oid)); (shopRows.waiting||[]).forEach(r=>oids.add(r.oid)); }catch(e){}   // incl. not-collected-yet, so pickups are noticed
     const list0=[...oids].filter(o=>/^T-\d+$/i.test(o)).slice(0,150);
     if(!list0.length){ if(!silent) toast('Nothing open to check'); return; }
     const refs=scanovIdVariants(list0), runs={}, media={};
@@ -9199,7 +9199,8 @@ function shopRows(){
       const delivered=courierKeys.has(p.itemId) || (rd && (rdStatusToStage(rd)==='Delivered' || SHOP_DONE_RE.test(rd))) || (it && typeof it.col==='number' && STAGE_NAMES[it.col]==='Delivered');
       // Not in the shop yet: the courier hasn't collected it, and nobody here has scanned it
       const scanned=!!(it && it.events && it.events.some(e=>e.kind==='start'||e.kind==='stop'||e.kind==='finish'));
-      const notYet=!scanned && courier!==true && (courier===false || /schedul\w* pick ?up|pick ?up schedul|awaiting pick ?up/i.test(rd));
+      // "New" = the ticket was only just made — nothing has arrived yet
+      const notYet=!scanned && courier!==true && (courier===false || /schedul\w* pick ?up|pick ?up schedul|awaiting pick ?up|^\s*new\s*$/i.test(rd));
       const at=!it?'Not scanned yet':it.col==='shop'?'Waiting for shop':it.col==='ready'?'Ready':(typeof it.col==='number'?(STAGE_NAMES[it.col]||''):String(it.col||''));
       return {itemId:p.itemId, name:(p.dev.device&&p.dev.device.name)||p.dev.device_name||'Item', rd, at, delivered, notYet, held:!!(window._holdsCache&&window._holdsCache[p.itemId])};
     }).filter(p=>!p.delivered);
@@ -9217,7 +9218,8 @@ function shopRows(){
     let shown=status;
     if(!shown){ const c={}; pieces.forEach(p=>{ if(p.rd) c[p.rd.trim()]=(c[p.rd.trim()]||0)+1; });
       shown=Object.keys(c).sort((a,b)=>c[b]-c[a]).slice(0,2).join(' / '); }
-    rows.push({oid, t, customer:getCustomerName(t), group:hoodFor(oid), groupKnown:groupKnown(oid), status:shown||'—', pieces, summary,
+    const statuses=[...new Set(pieces.map(p=>(p.rd||'').trim()||'No status'))];
+    rows.push({oid, t, customer:getCustomerName(t), group:hoodFor(oid), groupKnown:groupKnown(oid), status:shown||'—', statuses, pieces, summary,
                recv:rec.d, recvHow:rec.how, due, notes:orderNotes[oid]||[]});
   });
   return rows;
@@ -9243,7 +9245,7 @@ function shopFiltered(rows){
   if(q) return rows.filter(r=>shopMatches(r,q)).sort((a,b)=>(exact(b)?1:0)-(exact(a)?1:0) || (parseInt(shopTicketDigits(b.oid))||0)-(parseInt(shopTicketDigits(a.oid))||0));
   return rows.filter(r=>{
     if(hoodFilter!=='all' && r.group!==hoodFilter) return false;
-    if(shopF.status!=='all' && r.status!==shopF.status) return false;
+    if(shopStatusSel && !r.statuses.some(x=>shopStatusSel.has(x))) return false;
     if(shopF.due!=='all'){
       const d=r.due?new Date(r.due.getFullYear(),r.due.getMonth(),r.due.getDate()):null;
       if(shopF.due==='none'){ if(d) return false; }
@@ -9296,11 +9298,13 @@ async function renderShopView(){
       <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px">
         <span class="shop-lbl">Due</span>
         ${[['all','Any'],['overdue','⚠️ Overdue'],['week','By end of week'],['7','Next 7 days'],['none','No date']].map(([k,l])=>opt(k,l,shopF.due,'shopSetDue')).join('')}
-        <span class="shop-lbl" style="margin-left:10px">Status</span>
-        <select id="shop-status" onchange="shopF.status=this.value;shopDraw()" style="width:auto;padding:6px 9px;font-size:12.5px"><option value="all">All</option></select>
         <span class="shop-lbl" style="margin-left:10px">Sort</span>
         <select onchange="shopF.sort=this.value;shopDraw()" style="width:auto;padding:6px 9px;font-size:12.5px">
           ${[['recv','Oldest received first'],['due','Due date'],['ticket','Ticket number']].map(([k,l])=>`<option value="${k}"${shopF.sort===k?' selected':''}>${l}</option>`).join('')}</select>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px">
+        <span class="shop-lbl">Status ${tipHtml('The RepairDesk status of the pieces still here. A ticket shows under every status its pieces have — e.g. one piece Cleaning and one At Repair shows under both.')}</span>
+        <span id="shop-status-btns" style="display:contents"></span>
       </div>
     </div>
     <div id="shop-body"><div class="card"><div class="empty">Loading tickets…</div></div></div>`;
@@ -9317,7 +9321,7 @@ function shopWaitingHtml(){
   const q=shopF.q.trim().toLowerCase();
   if(q) w=w.filter(r=>r.oid.toLowerCase().includes(q)||r.customer.toLowerCase().includes(q));
   if(!w.length) return '';
-  return `<div class="card"><div class="card-label clickable" onclick="shopWaitOpen=!shopWaitOpen;shopDraw()">${shopWaitOpen?'▾':'▸'} 🚚 Waiting for pickup — not in the shop yet (${w.length}) ${tipHtml('Tickets made, but the courier hasn\'t collected the pieces yet (Scanovator pickup not done, or RepairDesk says Schedule Pickup). They move up into the list once collected or scanned here.')}</div>`+
+  return `<div class="card"><div class="card-label clickable" onclick="shopWaitOpen=!shopWaitOpen;shopDraw()">${shopWaitOpen?'▾':'▸'} 🚚 Not in the shop yet — just created or waiting for pickup (${w.length}) ${tipHtml('Tickets that exist, but nothing has arrived yet: RepairDesk says New or Schedule Pickup, and Scanovator hasn\'t collected it. They move up into the list as soon as the courier collects them, someone here scans a piece, or the RepairDesk status moves on (for example to Picked up).')}</div>`+
     (shopWaitOpen||q? w.map(r=>`<div class="clickable" style="display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--border)" onclick="navigate('${h('order',r.oid).replace(/'/g,"\\'")}')">
       <div><span style="font-weight:700">${esc(r.oid)}</span> · <span style="font-weight:600">${esc(r.customer)}</span>${r.group?` <span style="font-size:11.5px;color:var(--ink3)">· ${esc(r.group)}</span>`:''}
         <div style="font-size:11.5px;color:var(--ink3)">${r.pieces.length} piece${r.pieces.length!==1?'s':''} · ${esc(r.courier||r.rd||'')}</div></div><span style="color:var(--ink3)">›</span></div>`).join('') : '')+'</div>';
@@ -9379,6 +9383,43 @@ async function shopAskRepairDesk(q){
   if(shopF.q.trim()===q && currentRoute()==='orders' && ordersView==='shop') shopDraw();
 }
 function shopClearSearch(){ shopF.q=''; const i=document.getElementById('shop-q'); if(i) i.value=''; shopDraw(); }
+// Status filter like Google Sheets: tick any number of statuses, Select all / Clear,
+// search the list. A ticket shows if ANY of its pieces has a ticked status.
+let shopStatusSel=null, shopStatusCounts={}, shopStatusOpen=false, shopStatusQ='';
+try{ const v=JSON.parse(localStorage.getItem('glint_shop_status')||'null'); if(Array.isArray(v)) shopStatusSel=new Set(v); }catch(e){}
+function shopStatusSave(){ try{ localStorage.setItem('glint_shop_status', JSON.stringify(shopStatusSel?[...shopStatusSel]:null)); }catch(e){} }
+function shopStatusUi(){
+  const sb=document.getElementById('shop-status-btns'); if(!sb) return;
+  const all=Object.keys(shopStatusCounts).sort((a,c)=>shopStatusCounts[c]-shopStatusCounts[a]||a.localeCompare(c));
+  if(shopStatusSel) all.push(...[...shopStatusSel].filter(x=>!all.includes(x)));
+  const on=x=>!shopStatusSel||shopStatusSel.has(x);
+  const label=!shopStatusSel?'All':shopStatusSel.size===0?'None':shopStatusSel.size===1?[...shopStatusSel][0]:shopStatusSel.size+' selected';
+  const shown=all.filter(x=>!shopStatusQ||x.toLowerCase().includes(shopStatusQ.toLowerCase()));
+  sb.innerHTML=`<span style="position:relative;display:inline-block">
+    <button class="btn btn-sm ${shopStatusSel?'btn-gold':'btn-ghost'}" onclick="shopStatusOpen=!shopStatusOpen;shopStatusUi()">${esc(label)} ▾</button>
+    ${shopStatusOpen?`<div style="position:absolute;z-index:50;top:110%;left:0;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.15);padding:10px;min-width:250px">
+      <div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:6px">
+        <span><span class="clickable" style="color:var(--blue)" onclick="shopStatusAll()">Select all ${all.length}</span> · <span class="clickable" style="color:var(--blue)" onclick="shopStatusClear()">Clear</span></span>
+        <span style="color:var(--ink3)">Displaying ${shown.length}</span></div>
+      <input id="shop-status-q" placeholder="Search" value="${esc(shopStatusQ)}" oninput="shopStatusQ=this.value;shopStatusUi();const i=document.getElementById('shop-status-q');i.focus();i.setSelectionRange(i.value.length,i.value.length)" style="width:100%;padding:6px 8px;font-size:12.5px;margin-bottom:6px">
+      <div style="max-height:300px;overflow-y:auto">
+      ${shown.map(x=>`<label style="display:flex;gap:8px;align-items:center;padding:5px 2px;font-size:13px;cursor:pointer">
+        <input type="checkbox" ${on(x)?'checked':''} onchange="shopStatusToggle('${jsstr(x)}')"> <span style="flex:1">${esc(x)}</span><span style="color:var(--ink3);font-size:11.5px">${shopStatusCounts[x]||0}</span></label>`).join('')||'<div style="font-size:12px;color:var(--ink3)">No match</div>'}
+      </div>
+      <div style="text-align:right;margin-top:6px"><button class="btn btn-ghost btn-sm" onclick="shopStatusOpen=false;shopStatusUi()">Done</button></div>
+    </div>`:''}</span>`;
+}
+function shopStatusToggle(x){
+  const all=Object.keys(shopStatusCounts);
+  if(!shopStatusSel) shopStatusSel=new Set(all);
+  if(shopStatusSel.has(x)) shopStatusSel.delete(x); else shopStatusSel.add(x);
+  if(all.every(k=>shopStatusSel.has(k)) && [...shopStatusSel].every(k=>all.includes(k))) shopStatusSel=null;   // everything ticked = All
+  shopStatusSave(); shopDraw();
+}
+function shopStatusAll(){ shopStatusSel=null; shopStatusSave(); shopDraw(); }
+function shopStatusClear(){ shopStatusSel=new Set(); shopStatusSave(); shopDraw(); }
+// close the list when clicking elsewhere
+document.addEventListener('click',e=>{ if(shopStatusOpen && e.target.isConnected && !(e.target.closest&&e.target.closest('#shop-status-btns'))){ shopStatusOpen=false; shopStatusUi(); } });
 function shopSetRecv(k){ shopF.recv=k; const c=document.getElementById('shop-custom'); if(c) c.style.display=k==='custom'?'inline-flex':'none';
   document.querySelectorAll('#content .card button[onclick^="shopSetRecv"]').forEach(b=>b.className='btn btn-sm '+(b.getAttribute('onclick').includes("'"+k+"'")?'btn-gold':'btn-ghost')); shopDraw(); }
 function shopSetDue(k){ shopF.due=k;
@@ -9387,10 +9428,8 @@ function shopDraw(){
   const el=document.getElementById('shop-body'); if(!el) return;
   const rows=shopRows();
   // Status list = the statuses these tickets actually have, with counts
-  const sel=document.getElementById('shop-status');
-  if(sel){ const cnt={}; rows.forEach(r=>cnt[r.status]=(cnt[r.status]||0)+1);
-    if(shopF.status!=='all' && !cnt[shopF.status]) cnt[shopF.status]=0;
-    sel.innerHTML='<option value="all">All ('+rows.length+')</option>'+Object.keys(cnt).sort().map(s=>`<option value="${esc(s)}"${shopF.status===s?' selected':''}>${esc(s)} (${cnt[s]})</option>`).join(''); }
+  shopStatusCounts={}; rows.forEach(r=>r.statuses.forEach(x=>shopStatusCounts[x]=(shopStatusCounts[x]||0)+1));
+  shopStatusUi();
   const list=shopFiltered(rows);
   const now=Date.now(), fmt=d=>d?d.toLocaleDateString([], {month:'short',day:'numeric'})+(d.getFullYear()!==new Date().getFullYear()?' '+d.getFullYear():''):'—';
   const age=d=>d?Math.floor((now-d)/86400000):null;
