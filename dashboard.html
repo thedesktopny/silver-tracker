@@ -317,7 +317,7 @@ tr.clickable:hover td{background:var(--surface2)}
     <div class="sidebar-nav" id="sidebar-nav"></div>
     <div class="sidebar-foot">
       <div class="clk"><span class="live-dot"></span><span id="live-clock">--:--:--</span></div>
-      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-11-26-d</div>
+      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-11-30-a</div>
       <div id="me-label" style="font-size:11px;color:var(--sidebar-text);margin-top:8px;line-height:1.35"></div>
       <button class="logout-btn" onclick="doLogout()">Log Out</button>
     </div>
@@ -1363,7 +1363,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-11-26-d';
+const APP_VERSION='2026-11-30-a';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -9145,11 +9145,26 @@ function shopRows(){
   });
   return rows;
 }
+// Search: "1625", "t1625", "T-1625", "T 1625" all find T-1625; also customer, phone,
+// group or item. A number that IS a ticket number puts that ticket first.
+const _sq=v=>String(v||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+function shopTicketDigits(oid){ return String(oid||'').replace(/\D/g,''); }
+function shopMatches(r,q){
+  if(!q) return true;
+  const ql=q.trim().toLowerCase(), qn=_sq(ql), qd=ql.replace(/\D/g,'');
+  if(qn && _sq(r.oid).includes(qn)) return true;
+  if(r.customer.toLowerCase().includes(ql) || (r.group||'').toLowerCase().includes(ql) || r.summary.toLowerCase().includes(ql)) return true;
+  if(qd.length>=7){ const c=r.t&&r.t.summary&&r.t.summary.customer; const ph=String((c&&(c.mobile||c.phone))||'').replace(/\D/g,''); if(ph.includes(qd)) return true; }
+  if(qn && r.pieces.some(p=>_sq(p.itemId).includes(qn))) return true;
+  return false;
+}
 function shopFiltered(rows){
   const q=shopF.q.trim().toLowerCase(), day=86400000, now=Date.now();
   const sod=new Date(); sod.setHours(0,0,0,0);
+  const qd=q.replace(/\D/g,''), exact=r=>qd && /^t?-?\s*\d+$/i.test(q.replace(/\s/g,'')) && shopTicketDigits(r.oid)===qd;
+  // A search looks through every ticket in the shop — the filters would only hide it
+  if(q) return rows.filter(r=>shopMatches(r,q)).sort((a,b)=>(exact(b)?1:0)-(exact(a)?1:0) || (parseInt(shopTicketDigits(b.oid))||0)-(parseInt(shopTicketDigits(a.oid))||0));
   return rows.filter(r=>{
-    if(q && !(r.oid.toLowerCase().includes(q) || r.customer.toLowerCase().includes(q) || (r.group||'').toLowerCase().includes(q) || r.summary.toLowerCase().includes(q))) return false;
     if(hoodFilter!=='all' && r.group!==hoodFilter) return false;
     if(shopF.status!=='all' && r.status!==shopF.status) return false;
     if(shopF.due!=='all'){
@@ -9190,7 +9205,7 @@ async function renderShopView(){
     <div class="page-head">
       <div><div class="page-title">Orders</div><div class="page-sub">Every ticket with pieces still in the shop — oldest first. Tap a row to open it.</div></div>
       <div class="head-actions">${ordersViewSeg()}${hoodSelectHtml()}
-        <input class="search" id="shop-q" placeholder="Search ticket, customer, item…" value="${esc(shopF.q)}" oninput="shopF.q=this.value;shopDraw()"></div>
+        <input class="search" id="shop-q" placeholder="Search ticket # (e.g. 1625), customer, phone, item…" value="${esc(shopF.q)}" oninput="shopF.q=this.value;shopDraw()"></div>
     </div>
     <div class="card" style="padding:12px 16px">
       <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
@@ -9218,6 +9233,63 @@ async function renderShopView(){
   fillShopGroups();
   setTimeout(fillShopGroups,8000);     // again once the older tickets have arrived
 }
+// Tickets that match the search but aren't in the shop (delivered, closed, estimate…)
+let _shopRdQ='', _shopRdT=null, _shopRdFound={};
+function shopElsewhereHtml(q, rows){
+  const inShop=new Set(rows.map(r=>r.oid));
+  const qn=_sq(q), qd=q.replace(/\D/g,''), numeric=/^t?-?\d+$/i.test(q.replace(/\s/g,''));
+  const pool=(allTickets||[]).concat(_shopRdFound[q]||[]);
+  const seen=new Set(), hits=[];
+  pool.forEach(t=>{
+    const oid=getOrderId(t); if(!oid || inShop.has(oid) || seen.has(oid)) return;
+    const name=String(getCustomerName(t)||'');
+    const ok=numeric ? shopTicketDigits(oid)===qd || (qd.length>=3 && shopTicketDigits(oid).includes(qd))
+                     : (qn && _sq(oid).includes(qn)) || name.toLowerCase().includes(q.toLowerCase());
+    if(ok){ seen.add(oid); hits.push(t); }
+  });
+  hits.sort((a,b)=>{ const ea=shopTicketDigits(getOrderId(a))===qd, eb=shopTicketDigits(getOrderId(b))===qd;
+    return (eb?1:0)-(ea?1:0) || (parseInt(shopTicketDigits(getOrderId(b)))||0)-(parseInt(shopTicketDigits(getOrderId(a)))||0); });
+  const exactHere=numeric && (rows.some(r=>shopTicketDigits(r.oid)===qd) || hits.some(t=>shopTicketDigits(getOrderId(t))===qd));
+  // Not loaded here at all → ask RepairDesk (once per search, after typing stops)
+  if(!exactHere && q.length>=3 && _shopRdFound[q]===undefined){
+    clearTimeout(_shopRdT);
+    _shopRdT=setTimeout(()=>shopAskRepairDesk(q), 600);
+  }
+  const asking=_shopRdQ===q;
+  if(!hits.length) return asking?'<div class="card"><div class="empty">Not in the loaded tickets — asking RepairDesk…</div></div>'
+    : (_shopRdFound[q]!==undefined && !rows.some(r=>shopMatches(r,q)) ? '<div class="card"><div class="empty">Nothing found for “'+esc(q)+'” — here or in RepairDesk.</div></div>' : '');
+  return '<div class="card"><div class="card-label">Not in the shop ('+hits.length+') '+tipHtml('These match your search but have nothing left in the shop — delivered, closed, cancelled or still an estimate. Tap one to open the full order.')+'</div>'+
+    hits.slice(0,30).map(t=>{ const oid=getOrderId(t), st=shopTicketStatus(t), made=kpiDate(t.summary&&t.summary.created_date);
+      return `<div class="clickable" style="display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)" onclick="navigate('${h('order',oid).replace(/'/g,"\\'")}')">
+        <div><span style="font-weight:700">${esc(oid)}</span> · <span style="font-weight:600">${esc(getCustomerName(t)||'')}</span>
+          <div style="font-size:11.5px;color:var(--ink3)">${st?'<span class="shop-chip">'+esc(st)+'</span> ':''}${made?'Created '+made.toLocaleDateString([], {month:'short',day:'numeric',year:'numeric'}):''}</div></div>
+        <span style="color:var(--ink3)">›</span></div>`; }).join('')+
+    (asking?'<div style="font-size:12px;color:var(--ink3);padding-top:8px">Also asking RepairDesk…</div>':'')+'</div>';
+}
+async function shopAskRepairDesk(q){
+  if(shopF.q.trim()!==q || _shopRdFound[q]!==undefined) return;
+  _shopRdQ=q; shopDraw();
+  const found=[];
+  try{
+    const terms=[...new Set([q, q.replace(/^t\s*-?\s*/i,''), /^\d+$/.test(q)?'T-'+q:''].filter(Boolean))];
+    for(const term of terms){
+      const d=await fetchRD('tickets?keyword='+encodeURIComponent(term)+'&per_page=50&page=1');
+      ((d&&d.data&&d.data.ticketData)||[]).forEach(t=>{
+        const o=getOrderId(t), id=t.summary&&t.summary.id;
+        if(o&&id) oidMap[o]=id;
+        if(o&&!found.some(f=>getOrderId(f)===o)) found.push(t);
+      });
+      if(found.length) break;
+    }
+    try{ localStorage.setItem('glint_oid_map',JSON.stringify(oidMap)); }catch(_){}
+    // Keep them, so the rest of the dashboard knows these tickets too
+    found.forEach(t=>{ if(!allTickets.some(x=>getOrderId(x)===getOrderId(t))) allTickets.push(t); });
+    _svcIdx=null; _hoodIdx=null;
+  }catch(e){}
+  _shopRdFound[q]=found; if(_shopRdQ===q) _shopRdQ='';
+  if(shopF.q.trim()===q && currentRoute()==='orders' && ordersView==='shop') shopDraw();
+}
+function shopClearSearch(){ shopF.q=''; const i=document.getElementById('shop-q'); if(i) i.value=''; shopDraw(); }
 function shopSetRecv(k){ shopF.recv=k; const c=document.getElementById('shop-custom'); if(c) c.style.display=k==='custom'?'inline-flex':'none';
   document.querySelectorAll('#content .card button[onclick^="shopSetRecv"]').forEach(b=>b.className='btn btn-sm '+(b.getAttribute('onclick').includes("'"+k+"'")?'btn-gold':'btn-ghost')); shopDraw(); }
 function shopSetDue(k){ shopF.due=k;
@@ -9234,7 +9306,9 @@ function shopDraw(){
   const now=Date.now(), fmt=d=>d?d.toLocaleDateString([], {month:'short',day:'numeric'})+(d.getFullYear()!==new Date().getFullYear()?' '+d.getFullYear():''):'—';
   const age=d=>d?Math.floor((now-d)/86400000):null;
   el.innerHTML=(orderNotesOk===false?`<div class="card" style="font-size:13px;border-left:4px solid var(--orange)">To save quick notes, run <strong>add-order-notes.sql</strong> in Supabase once, then reload.</div>`:'')+
-    `<div style="font-size:12px;color:var(--ink3);margin:-4px 0 8px">${list.length} ticket${list.length!==1?'s':''} in the shop${list.length!==rows.length?' (of '+rows.length+')':''} · ${list.reduce((a,r)=>a+r.pieces.length,0)} pieces${(!olderTicketsLoaded&&olderTicketsLoading)?' · still loading older tickets…':''}</div>
+    (shopF.q.trim()
+      ? `<div style="font-size:12px;color:var(--ink3);margin:-4px 0 8px">Search “${esc(shopF.q.trim())}”: ${list.length} ticket${list.length!==1?'s':''} in the shop · the filters above are paused while you search · <span class="clickable" onclick="shopClearSearch()">✕ clear search</span></div>`
+      : `<div style="font-size:12px;color:var(--ink3);margin:-4px 0 8px">${list.length} ticket${list.length!==1?'s':''} in the shop${list.length!==rows.length?' (of '+rows.length+')':''} · ${list.reduce((a,r)=>a+r.pieces.length,0)} pieces${(!olderTicketsLoaded&&olderTicketsLoading)?' · still loading older tickets…':''}</div>`)+`
     <div class="card" style="padding:0;overflow-x:auto"><table class="shop-table"><thead><tr>
       <th>Ticket</th><th>Customer</th><th>Group</th><th>In the shop</th><th>Status</th><th>Received</th><th>Due</th><th style="min-width:200px">Quick note</th></tr></thead><tbody>
       ${list.slice(0,shopLimit).map(r=>{
@@ -9254,8 +9328,9 @@ function shopDraw(){
             <div style="display:flex;gap:4px;margin-top:3px"><input id="sn-${esc(r.oid)}" placeholder="${last?'Update…':'Add a note…'}" style="padding:4px 7px;font-size:12px" onkeydown="if(event.key==='Enter')shopSaveNote('${oj}')">
               <button class="btn btn-ghost btn-sm" style="padding:3px 8px" onclick="shopSaveNote('${oj}')">💾</button></div></td>
         </tr>${open?`<tr class="shop-detail"><td colspan="8">${shopDetailHtml(r)}</td></tr>`:''}`;
-      }).join('')||'<tr><td colspan="8" class="empty">No tickets match</td></tr>'}
+      }).join('')||'<tr><td colspan="8" class="empty">'+(shopF.q.trim()?'No ticket in the shop matches':'No tickets match')+'</td></tr>'}
     </tbody></table></div>
+    ${shopF.q.trim()?shopElsewhereHtml(shopF.q.trim(), rows):''}
     ${list.length>shopLimit?`<button class="btn btn-ghost btn-sm" onclick="shopLimit+=200;shopDraw()">Show more (${list.length-shopLimit} left)</button>`:''}`;
 }
 function shopDetailHtml(r){
@@ -9415,6 +9490,7 @@ function renderOrdersList(){
   let list=Object.entries(orders).sort((a,b)=>new Date(b[1].last)-new Date(a[1].last));
   if(q) list=list.filter(([oid,o])=>{
     if(oid.toLowerCase().includes(q)||(o.customer||'').toLowerCase().includes(q)) return true;
+    { const qn=q.replace(/[^a-z0-9]/g,''); if(qn && oid.toLowerCase().replace(/[^a-z0-9]/g,'').includes(qn)) return true; }
     return Object.entries(o.items).some(([iid,it])=>iid.toLowerCase().includes(q)||(it.desc||'').toLowerCase().includes(q)||it.events.some(e=>(e.worker||'').toLowerCase().includes(q)));
   });
   list=list.filter(([oid])=>dueMatches(oid));
