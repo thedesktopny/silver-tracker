@@ -317,7 +317,7 @@ tr.clickable:hover td{background:var(--surface2)}
     <div class="sidebar-nav" id="sidebar-nav"></div>
     <div class="sidebar-foot">
       <div class="clk"><span class="live-dot"></span><span id="live-clock">--:--:--</span></div>
-      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-11-30-f</div>
+      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-11-30-g</div>
       <div id="me-label" style="font-size:11px;color:var(--sidebar-text);margin-top:8px;line-height:1.35"></div>
       <button class="logout-btn" onclick="doLogout()">Log Out</button>
     </div>
@@ -1363,7 +1363,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-11-30-f';
+const APP_VERSION='2026-11-30-g';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -1526,7 +1526,7 @@ async function loadStageEvents(){
   }catch(e){ stageEvents=[]; }
   _unitsIdx=null;
 }
-async function loadPipeLabels(){ try{ const r=await sbList('labels?select=item_id,item_name,customer,city,printed_at&order=printed_at.desc&limit=2000'); pipeLabels=(Array.isArray(r)?r:[]).map(l=>({...l, item_id:normalizeItemId(l.item_id)})); }catch(e){ pipeLabels=[]; } }
+async function loadPipeLabels(){ try{ const r=await sbList('labels?select=item_id,item_name,customer,city,note,part,printed_at&order=printed_at.desc&limit=2000'); pipeLabels=(Array.isArray(r)?r:[]).map(l=>({...l, item_id:normalizeItemId(l.item_id)})); }catch(e){ pipeLabels=[]; } }
 
 async function bootstrap(){
   startClock();
@@ -2289,6 +2289,14 @@ function pipeTimeHtml(it, lvl){
   return worked + (showIdle?` <span class="pipe-time ${cls}">· idle ${fmtDur(sit)}</span>`:'');
 }
 
+// "Non Silver Pieces", "non silver item - clock", "none silver", "not silver", "no silver - tabik",
+// "glass - non silver", "non piece silver"… but NOT "silver deep" or "2 silver gold pieces"
+const NON_SILVER_RE=/\bno(?:n|ne|t)?[\s-]*(?:pieces?\s+)?silver\b/i;
+function isNonSilverItem(id, desc){
+  if(NON_SILVER_RE.test(String(desc||''))) return true;
+  // no name known: the part code printed for "Non Silver Pieces"/"Non silver item"
+  return !desc && /^T-\d+-\d+-(NSP|NSI|NS|NONSI\w*)$/i.test(String(id||''));
+}
 function buildPipelineItems(){
   const items={};
   function ensure(id, desc, customer){
@@ -2423,6 +2431,19 @@ function buildPipelineItems(){
     Object.values(openAt).forEach(t=>{ worked+=Math.min(Date.now()-new Date(t).getTime(), MAX_SESSION_MS); });
     it.workedMs=worked;
   });
+  // Split pieces (section 7): once a piece has parts with their own labels
+  // (T-1102-1 -> T-1102-1-BASE, -ARMS…), the original label is finished — it used to sit
+  // "in production" forever. Non-silver parts (section 9) go to the storage room and are
+  // put back at assembly: never work in the shop, never "holding up a set".
+  const splitParents={}, nonSilver={};
+  Object.keys(items).forEach(id=>{
+    const m=/^(T-\d+-\d+)-[A-Z0-9]+$/i.exec(id);
+    if(m && items[m[1].toUpperCase()]) (splitParents[m[1].toUpperCase()]=splitParents[m[1].toUpperCase()]||[]).push(id);
+    if(isNonSilverItem(id, items[id].desc)) nonSilver[id]=items[id];
+  });
+  Object.keys(splitParents).forEach(id=>{ delete items[id]; });
+  Object.keys(nonSilver).forEach(id=>{ delete items[id]; });
+  window._splitParents=splitParents; window._nonSilverItems=nonSilver;
   // "Waiting for other pieces": item is ready but its brothers in the same order aren't
   const byOrder={};
   Object.values(items).forEach(it=>{ const o=orderIdOf(it.id); (byOrder[o]=byOrder[o]||[]).push(it); });
@@ -2722,6 +2743,10 @@ async function bulkApply(){
   const label=(sel.selectedOptions[0]||{}).textContent||stage;
   const ids=[].concat(Array.from(bulkSel));
   if(!confirm('Move '+ids.length+' piece'+(ids.length!==1?'s':'')+' to "'+label+'"?\n\nEach is logged as an admin override.')) return;
+  if(stage==='Packed'){
+    const ns=await confirmNonSilverPacked([...new Set(ids.map(orderIdOf))]); if(!ns.ok) return;
+    ns.ids.forEach(id=>{ if(!ids.includes(id)) ids.push(id); });
+  }
   let ok=0, failed=0;
   let items={}; try{ items=buildPipelineItems().items; }catch(e){}
   for(const id of ids){
@@ -3117,12 +3142,50 @@ async function pipeMarkFinished(itemId, stage){
 // The two Move buttons used to share one element id, so this picked up whichever
 // dropdown the browser found first — usually the wrong one, or none at all, and then
 // nothing happened. Each now passes its own id.
+// Section 9: moving pieces to Packed → confirm the order's non-silver pieces were packed
+// too, listing each with whatever was entered for it. Resolves true to go ahead.
+function nonSilverForOrders(oids){
+  try{ buildPipelineItems(); }catch(e){}
+  const set=new Set(oids.map(o=>String(o).toUpperCase()));
+  return Object.values(window._nonSilverItems||{}).filter(it=>set.has(orderIdOf(it.id).toUpperCase()))
+    .filter(it=>!(typeof it.col==='number' && it.col>=stageIdxByName('Packed')))
+    .map(it=>{ const lab=(pipeLabels||[]).find(l=>String(l.item_id).toUpperCase()===it.id)||{};
+      return {id:it.id, name:it.desc||lab.item_name||it.id, part:lab.part||'', note:lab.note||'', printed:lab.printed_at||''}; });
+}
+function confirmNonSilverPacked(oids){
+  const list=nonSilverForOrders(oids);
+  if(!list.length) return Promise.resolve({ok:true, ids:[]});
+  return new Promise(res=>{
+    const bg=document.createElement('div');
+    bg.style.cssText='position:fixed;inset:0;background:rgba(18,20,28,.7);z-index:10001;display:flex;align-items:center;justify-content:center;padding:16px';
+    bg.innerHTML='<div style="background:var(--surface);border-radius:16px;padding:22px;max-width:480px;width:100%;max-height:88vh;overflow-y:auto">'+
+      '<div style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--orange)">Non-silver pieces</div>'+
+      '<div style="font-size:18px;font-weight:800;margin:4px 0 6px">Were these packed too?</div>'+
+      '<div style="font-size:12.5px;color:var(--ink3);margin-bottom:10px">They wait in the storage room and go back with the order at assembly.</div>'+
+      list.map(x=>'<div style="border:1px solid var(--border);border-radius:10px;padding:9px 11px;margin-bottom:7px">'+
+        '<div style="font-weight:700">'+esc(x.name)+'</div><div style="font-size:11px;color:var(--ink3)">'+esc(x.id)+(x.printed?' · label '+fmtDate(x.printed):'')+'</div>'+
+        (x.note?'<div style="font-size:12.5px;color:var(--red);margin-top:3px">⚠️ '+esc(x.note)+'</div>':'')+'</div>').join('')+
+      '<label style="display:flex;gap:8px;align-items:center;margin:10px 0;font-weight:600;font-size:13.5px"><input type="checkbox" id="ns-ok"> Yes — all '+list.length+' non-silver piece'+(list.length!==1?'s are':' is')+' packed with the order</label>'+
+      '<div id="ns-err" style="color:var(--red);font-size:12.5px;min-height:16px"></div>'+
+      '<div style="display:flex;gap:8px"><button id="ns-go" class="btn btn-gold" style="flex:1">Continue to Packed</button><button id="ns-no" class="btn btn-ghost">Cancel</button></div></div>';
+    document.body.appendChild(bg);
+    bg.querySelector('#ns-no').onclick=()=>{ bg.remove(); res({ok:false}); };
+    bg.querySelector('#ns-go').onclick=()=>{
+      if(!bg.querySelector('#ns-ok').checked){ bg.querySelector('#ns-err').textContent='Tick the box once the non-silver pieces are in the box.'; return; }
+      bg.remove(); res({ok:true, ids:list.map(x=>x.id)});
+    };
+  });
+}
 async function pipeApplyOverride(itemId, selId){
   const sel=document.getElementById(selId||'pipe-ov-item')||document.getElementById('pipe-ov-modal');
   if(!sel){ toast('Could not read the selection — reload the page'); return; }
   const val=sel.value;
   const label=(sel.selectedOptions[0]||{}).textContent||val;
   if(!confirm('Move '+itemId+' to "'+label+'"?\n\nThis is logged as an admin override.')) return;
+  if(val==='Packed'){
+    const ns=await confirmNonSilverPacked([orderIdOf(itemId)]); if(!ns.ok) return;
+    for(const id of ns.ids){ try{ await postStageEventAdmin(id, 'Packed', 'override', ((window._nonSilverItems||{})[id]||{}).desc||''); }catch(e){} }
+  }
 
   // Name it properly whether we came from the board or the item page
   let desc=((window._pipeItems||{})[itemId]||{}).desc||'';
@@ -3340,6 +3403,7 @@ async function toggleTicket(oid){
         ${note?`<div style="font-size:11.5px;color:var(--red)">⚠️ ${esc(note)}</div>`:''}
         ${unsureNotesHtml(lineNotes(device,t).unsure, String(device.id||''), itemId)}
         <div style="font-size:10.5px;color:var(--ink3)">${itemId}</div>
+        <div class="printed-info" data-item="${esc(itemId)}" style="font-size:11px;margin-top:2px"></div>
         <div id="svcchips-${cbId}" style="font-size:11px;color:var(--gold2);margin-top:2px"></div>
         <div id="svced-${cbId}" style="display:none;margin-top:8px"></div>
         <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap">
@@ -3360,6 +3424,23 @@ async function toggleTicket(oid){
     <button class="btn btn-ghost btn-sm" onclick="selectTicket('${jsstr(oid)}',${devices.length},false)">Clear</button>
   </div>`;
   loadItemServicesForTicket(oid, devices.length);
+  showPrintedForTicket(oid, box);
+}
+// Section 7: before (re)printing, show what's already printed for each piece —
+// its own label and any parts it was split into
+async function showPrintedForTicket(oid, box){
+  let rows=[];
+  try{ rows=await sbList('labels?select=item_id,part,printed_at&item_id=like.'+encodeURIComponent(oid+'-*')+'&order=printed_at.asc&limit=500',2); }catch(e){ return; }
+  if(!Array.isArray(rows)) return;
+  box.querySelectorAll('.printed-info').forEach(el=>{
+    const id=el.dataset.item.toUpperCase();
+    const own=rows.filter(r=>String(r.item_id).toUpperCase()===id);
+    const parts={}; rows.filter(r=>String(r.item_id).toUpperCase().startsWith(id+'-')).forEach(r=>{ parts[r.item_id]=r.part||String(r.item_id).slice(id.length+1); });
+    const bits=[];
+    if(own.length) bits.push('🏷 Printed '+fmtDate(own[own.length-1].printed_at)+(own.length>1?' ('+own.length+' times)':''));
+    if(Object.keys(parts).length) bits.push('✂️ Split into '+Object.values(parts).map(esc).join(', ')+(own.length?' — the whole-piece label is closed':''));
+    el.innerHTML=bits.length?'<span style="color:var(--green);font-weight:600">'+bits.join(' · ')+'</span>':'<span style="color:var(--ink3)">Not printed yet</span>';
+  });
 }
 
 // ===== PER-ITEM SERVICES (which pipeline steps each item needs) =====
@@ -3486,6 +3567,23 @@ function updateSelCount(){
   if(cEl) cEl.textContent=n;
   if(bar) bar.style.display=n>0?'block':'none';
 }
+function askReprint(list, total){
+  return new Promise(res=>{
+    const bg=document.createElement('div');
+    bg.style.cssText='position:fixed;inset:0;background:rgba(18,20,28,.7);z-index:10001;display:flex;align-items:center;justify-content:center;padding:16px';
+    bg.innerHTML='<div style="background:var(--surface);border-radius:16px;padding:22px;max-width:440px;width:100%;max-height:88vh;overflow-y:auto">'+
+      '<div style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--orange)">Already printed</div>'+
+      '<div style="font-size:17px;font-weight:800;margin:4px 0 8px">'+list.length+' of '+total+' label'+(total!==1?'s were':' was')+' printed before</div>'+
+      list.map(([id,at])=>'<div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);font-size:13px"><strong>'+esc(id)+'</strong><span style="color:var(--ink3)">'+fmtDate(at)+'</span></div>').join('')+
+      '<div style="font-size:12.5px;color:var(--ink3);margin:10px 0">A reprint <strong>replaces</strong> the old label — same piece, same number. Throw the old sticker away.</div>'+
+      '<div style="display:flex;flex-direction:column;gap:7px">'+
+        '<button class="btn btn-gold" data-a="replace">Reprint all (replace the old labels)</button>'+
+        (list.length<total?'<button class="btn btn-ghost" data-a="skip">Only print the new ones ('+(total-list.length)+')</button>':'')+
+        '<button class="btn btn-ghost" data-a="cancel">Cancel</button></div></div>';
+    document.body.appendChild(bg);
+    bg.querySelectorAll('button[data-a]').forEach(b=>b.onclick=()=>{ bg.remove(); res(b.dataset.a); });
+  });
+}
 async function printSelected(){
   const checked=document.querySelectorAll('.item-cb:checked');
   if(!checked.length){ toast('Select items first'); return; }
@@ -3494,8 +3592,30 @@ async function printSelected(){
     rdDevice:cb.dataset.rdDevice||'',
     city:cb.dataset.city||'', group:cb.dataset.group||'', note:withTickedNotes(cb.dataset.note||'', cb.dataset.itemId), due:cb.dataset.due||'', part:cb.dataset.part||''
   }));
+  // Already printed? A reprint replaces that label — it must not add a second piece,
+  // which used to throw off Production and the Pipeline.
+  let already=[];
+  try{
+    const ids=items.map(it=>'"'+it.itemId+'"').join(',');
+    const r=await sbList('labels?select=item_id,printed_at&item_id=in.('+encodeURIComponent(ids)+')&order=printed_at.desc',2);
+    already=Array.isArray(r)?r:[];
+  }catch(e){}
+  if(already.length){
+    const last={}; already.forEach(r=>{ if(!last[r.item_id]) last[r.item_id]=r.printed_at; });
+    const n=Object.keys(last).length;
+    const go=await askReprint(Object.entries(last), items.length);
+    if(go==='cancel') return;
+    if(go==='skip'){ for(let i=items.length-1;i>=0;i--) if(last[items[i].itemId]) items.splice(i,1); if(!items.length){ toast('Nothing new to print'); return; } }
+    items.forEach(it=>{ it.reprint=!!last[it.itemId]; });
+  }
+  // Printing parts closes the whole-piece label automatically (it leaves the pipeline)
   rememberLabelRows(items.map(it=>({item_id:it.itemId,item_name:it.itemName,rd_device_id:it.rdDevice||null,printed_at:new Date().toISOString()})));
-  items.forEach(it=>{ fetch(SUPABASE_URL+'/rest/v1/labels',{method:'POST',headers:{'apikey':SUPABASE_KEY,'Authorization':'Bearer '+SUPABASE_KEY,'Content-Type':'application/json','Prefer':'return=minimal'},body:JSON.stringify({item_id:it.itemId,item_name:it.itemName,customer:it.customer,city:it.city,note:it.note,part:it.part,rd_device_id:it.rdDevice||null})}).catch(()=>{}); });
+  const H0={'apikey':SUPABASE_KEY,'Authorization':'Bearer '+SUPABASE_KEY,'Content-Type':'application/json','Prefer':'return=minimal'};
+  items.forEach(it=>{
+    const body={item_id:it.itemId,item_name:it.itemName,customer:it.customer,city:it.city,note:it.note,part:it.part,rd_device_id:it.rdDevice||null};
+    if(it.reprint) fetch(SUPABASE_URL+'/rest/v1/labels?item_id=eq.'+encodeURIComponent(it.itemId),{method:'PATCH',headers:H0,body:JSON.stringify({...body, printed_at:new Date().toISOString()})}).catch(()=>{});
+    else fetch(SUPABASE_URL+'/rest/v1/labels',{method:'POST',headers:H0,body:JSON.stringify(body)}).catch(()=>{});
+  });
 
   toast('Preparing labels…');
   for(const it of items){ it.noteEs = it.note ? await translateCached(it.note) : ''; }
@@ -3873,7 +3993,9 @@ async function prodProbePrices(){
 // ticket total, then to the default you set in Settings.
 // Core metric: pieces = distinct item×stage with a finished session in range
 function prodMetrics(start,end){
-  const {sessions:sess}=pairSessions(t=>{ const e=new Date(t); return e>=start && e<end; });
+  const {sessions:sess0}=pairSessions(t=>{ const e=new Date(t); return e>=start && e<end; });
+  // Non-silver pieces are never production work (section 9)
+  const sess=sess0.filter(s=>{ let d=s.item_desc||''; if(!d){ try{ d=itemNameFor(s.item_id)||''; }catch(e){} } return !isNonSilverItem(s.item_id, d); });
   const stagePieces={}, stageMs={}, workerPieces={}, workerMs={}, workerStages={};
   const seenStage={}, seenWorker={};
   let totalMs=0, value=0; const seenValue={};
@@ -7041,8 +7163,54 @@ async function renderKpiPage(){
   const stale=(k,mins)=>{ const d=kpiDetail[k]; const w=kpiRow(k);
     const at=(d&&d.pulledAt)||(w&&(w.pulled_at||null));
     return !at || (Date.now()-new Date(at).getTime())>mins*60000; };
-  if(stale(now,30)) await kpiPullWeek(now, true);
-  if(stale(last,24*60) && !(kpiRow(last)&&kpiRow(last).new_sales!=null)) await kpiPullWeek(last, true);
+  kpiAutoRefresh(stale);
+}
+// Section 12: every week on screen is refreshed by itself when the page opens (this week
+// if older than 30 min, the others if older than 12 hours), then anything that looks
+// wrong pops up — no clicking each week to find out.
+let kpiAutoState=null;
+async function kpiAutoRefresh(stale){
+  if(kpiAutoState&&kpiAutoState.running) return;
+  const cur=weekKey(new Date());
+  const keys=(window._kpiRowKeys||[]).filter(k=>stale(k, k===cur?30:12*60));
+  kpiAutoState={running:true, done:0, total:keys.length};
+  drawKpi();
+  const queue=keys.slice();
+  const worker=async()=>{ while(queue.length && currentRoute()==='kpi'){ const k=queue.shift(); await kpiPullWeek(k, true); kpiAutoState.done++; drawKpi(); } };
+  try{ await Promise.all([worker(), worker()]); }catch(e){}
+  kpiAutoState.running=false;
+  if(currentRoute()!=='kpi') return;
+  drawKpi();
+  const issues=kpiIssues();
+  // Pops up once per sign-in session (or whenever something can't be read); after that the
+  // "⚠️ N things to check" link at the top opens it
+  let seen=false; try{ seen=sessionStorage.getItem('glint_kpi_issues_seen')==='1'; }catch(e){}
+  if(issues.length && (!seen || issues.some(x=>x.sev>1))){ try{ sessionStorage.setItem('glint_kpi_issues_seen','1'); }catch(e){} kpiIssuesOpen(); }
+  else if(!issues.length && keys.length) toast('✅ All weeks refreshed — nothing looks wrong');
+}
+// Everything that looks wrong on the weeks shown
+function kpiIssues(){
+  const cur=weekKey(new Date()), out=[];
+  (window._kpiRowKeys||[]).forEach(k=>{
+    const r=kpiCellsFor(k), done=k<cur;
+    if(r.err) out.push({k, sev:2, txt:'Could not read RepairDesk — '+r.err});
+    if(r.mismatch){ const d=kpiDetail[k], t=d?kpiTotals(d):null;
+      out.push({k, sev:2, txt:'Payments don\'t match RepairDesk\'s own total'+(t&&d?' ('+money(t.pay)+' here vs '+money(d.rdPayTotal)+')':'')}); }
+    if(!r.at && !kpiBusy[k]) out.push({k, sev:1, txt:'Not pulled from RepairDesk yet'});
+    if(done && r.pay && r.fees==null) out.push({k, sev:1, txt:'No card fees — upload the Batch Report'});
+    if(done && r.pay && r.labor==null) out.push({k, sev:1, txt:'No labor — upload the payroll file'});
+    else if(done && r.laborDays && r.laborDays<6) out.push({k, sev:1, txt:'Labor covers only '+r.laborDays+' of 6 days'});
+    if(done && r.profit!=null && r.profit<0) out.push({k, sev:1, txt:'Profit is negative ('+money(r.profit)+')'});
+  });
+  return out;
+}
+function kpiIssuesOpen(){
+  const list=kpiIssues();
+  openModal(`<span class="modal-close" onclick="closeModal()">✕</span><h3>⚠️ ${list.length} thing${list.length!==1?'s':''} to check</h3>
+    <div style="font-size:12.5px;color:var(--ink3);margin-bottom:10px">Found while refreshing the weeks shown. Tap a week to go to it.</div>
+    ${list.length?list.map(x=>`<div style="display:flex;gap:10px;padding:8px 0;border-bottom:1px solid var(--border);font-size:13px">
+      <span class="clickable" style="font-weight:700;white-space:nowrap;min-width:110px" onclick="closeModal();kpiGoToWeek('${x.k}')">${esc(weekLabel(x.k))}</span>
+      <span style="color:${x.sev>1?'var(--red)':'var(--ink2)'}">${esc(x.txt)}</span></div>`).join(''):'<div class="empty">Nothing looks wrong</div>'}`);
 }
 function kpiCellsFor(k){
   const w=kpiRow(k)||{}, d=kpiDetail[k];
@@ -7090,7 +7258,9 @@ function drawKpi(){
 
   el.innerHTML=kpiFocusHtml()+
     (kpiOldColumns?`<div class="card" style="border-color:var(--orange);background:var(--orange-soft);font-size:13px">Run <strong>add-users.sql</strong> in Supabase so New sales is saved too. Until then it shows only for weeks pulled on this screen.</div>`:'')+
-    `<div style="font-size:12px;color:var(--ink3);margin:-4px 0 10px">This week · ${weekLabel(cur.k||weekKey(new Date()))}${cur.at?' · pulled '+kpiAgo(cur.at):''}${kpiBusy[cur.k]?' · <strong>pulling…</strong>':''}</div>
+    `<div style="font-size:12px;color:var(--ink3);margin:-4px 0 10px">This week · ${weekLabel(cur.k||weekKey(new Date()))}${cur.at?' · pulled '+kpiAgo(cur.at):''}${kpiBusy[cur.k]?' · <strong>pulling…</strong>':''}
+      ${kpiAutoState&&kpiAutoState.running&&kpiAutoState.total?` · <strong>⟳ refreshing weeks ${kpiAutoState.done} of ${kpiAutoState.total}…</strong>`:''}
+      ${(()=>{ if(kpiAutoState&&kpiAutoState.running) return ''; const n=kpiIssues().length; return n?` · <span class="clickable" style="color:var(--red);font-weight:700" onclick="kpiIssuesOpen()">⚠️ ${n} thing${n!==1?'s':''} to check</span>`:''; })()}</div>
     <div class="stat-grid">
       ${tile('New sales '+delta(cur.sales,prev.sales),cur.sales,'sales','','border-left:4px solid var(--gold)')}
       ${tile('Payments taken '+delta(cur.pay,prev.pay),cur.pay,'pay')}
@@ -9194,14 +9364,21 @@ function shopRows(){
     const rdDone=pcs0.filter(p=>{ const r=p.dev.status&&p.dev.status.name||''; return rdStatusToStage(r)==='Delivered'||SHOP_DONE_RE.test(r); });
     const courierKeys=scanovDeliveredKeys(oid, rdDone.concat(pcs0.filter(p=>!rdDone.includes(p))).map(p=>({key:p.itemId, name:(p.dev.device&&p.dev.device.name)||p.dev.device_name||''})));
     const pieces=pcs0.map(p=>{
-      const it=pipe[p.itemId.toUpperCase()];
+      let it=pipe[p.itemId.toUpperCase()];
       const rd=p.dev.status&&p.dev.status.name||'';
+      // Split into parts: the piece is wherever its (silver) parts are
+      const kids=((window._splitParents||{})[p.itemId.toUpperCase()]||[]).map(k=>pipe[k]).filter(Boolean);
+      if(!it && kids.length){
+        const D=kids.filter(k=>typeof k.col==='number'&&STAGE_NAMES[k.col]==='Delivered');
+        const lbl=[...new Set(kids.map(k=>k.col==='shop'?'Waiting for shop':k.col==='ready'?'Ready':(typeof k.col==='number'?(STAGE_NAMES[k.col]||''):String(k.col||''))))];
+        it={col:D.length===kids.length?kids[0].col:'split', events:[].concat(...kids.map(k=>k.events||[])), _split:'Split: '+lbl.join(', ')};
+      }
       const delivered=courierKeys.has(p.itemId) || (rd && (rdStatusToStage(rd)==='Delivered' || SHOP_DONE_RE.test(rd))) || (it && typeof it.col==='number' && STAGE_NAMES[it.col]==='Delivered');
       // Not in the shop yet: the courier hasn't collected it, and nobody here has scanned it
       const scanned=!!(it && it.events && it.events.some(e=>e.kind==='start'||e.kind==='stop'||e.kind==='finish'));
       // "New" = the ticket was only just made — nothing has arrived yet
       const notYet=!scanned && courier!==true && (courier===false || /schedul\w* pick ?up|pick ?up schedul|awaiting pick ?up|^\s*new\s*$/i.test(rd));
-      const at=!it?'Not scanned yet':it.col==='shop'?'Waiting for shop':it.col==='ready'?'Ready':(typeof it.col==='number'?(STAGE_NAMES[it.col]||''):String(it.col||''));
+      const at=!it?'Not scanned yet':it._split&&it.col==='split'?it._split:it.col==='shop'?'Waiting for shop':it.col==='ready'?'Ready':(typeof it.col==='number'?(STAGE_NAMES[it.col]||''):String(it.col||''));
       return {itemId:p.itemId, name:(p.dev.device&&p.dev.device.name)||p.dev.device_name||'Item', rd, at, delivered, notYet, held:!!(window._holdsCache&&window._holdsCache[p.itemId])};
     }).filter(p=>!p.delivered);
     if(!pieces.length && (t.devices||[]).length) return;          // everything on it went out
