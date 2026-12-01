@@ -317,7 +317,7 @@ tr.clickable:hover td{background:var(--surface2)}
     <div class="sidebar-nav" id="sidebar-nav"></div>
     <div class="sidebar-foot">
       <div class="clk"><span class="live-dot"></span><span id="live-clock">--:--:--</span></div>
-      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-11-30-g</div>
+      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-11-30-h</div>
       <div id="me-label" style="font-size:11px;color:var(--sidebar-text);margin-top:8px;line-height:1.35"></div>
       <button class="logout-btn" onclick="doLogout()">Log Out</button>
     </div>
@@ -522,6 +522,7 @@ const NAV_ITEMS = [
   {route:'priority', label:'What to Work On', icon:'🎯'},
   {route:'hold', label:'On Hold', icon:'⏸️'},
   {route:'leads', label:'Leads & Calls', icon:'🧲'},
+  {route:'stores', label:'Stores', icon:'🏬'},
   {route:'inbox', label:'Inbox', icon:'📬', badge:'inbox-badge'},
   {route:'kpi', label:'Weekly KPIs', icon:'📊'},
   {route:'reports', label:'Reports', icon:'▤'},
@@ -570,6 +571,7 @@ function h(route,param){ return '#/'+route+(param!=null?'/'+encodeURIComponent(p
 // One or two plain sentences per page — shown as an ⓘ next to each page title and as
 // the hover text on the menu. Aron approves the wording; edit freely.
 const PAGE_TIPS={
+  stores:'Admin only. Stores and salesmen who send customers: their leads, commission on what those customers actually paid, and commission invoices.',
   live:'Who is working on what right now, and the shop\'s numbers for today.',
   orders:'Every ticket that still has pieces in the shop — one row per ticket. Tap a row to see its pieces; add a quick note anyone can read.',
   pipeline:'Every piece by the step it\'s at. Scans move pieces forward on their own; drag a card to move it by hand.',
@@ -1142,7 +1144,7 @@ function isOwner(){ return myLevel()==='owner'; }
 // bills repairs onto invoices sees them, without seeing KPIs or any other money.
 let _moneyScope=null;
 function canSeeMoney(){ return isOwner() || (_moneyScope==='repairs' && !!(me && me.repair_costs)); }
-const MANAGER_HIDDEN=['kpi','inventory','costs','ask','workers','settings'];
+const MANAGER_HIDDEN=['kpi','inventory','costs','ask','workers','settings','stores'];
 const STAFF_PAGES=['orders','order','item','pipeline','inbox','priority','hold','boxes','photofind'];
 function canOpen(route){
   const lv=myLevel();
@@ -1363,7 +1365,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-11-30-g';
+const APP_VERSION='2026-11-30-h';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -1420,6 +1422,7 @@ const ROUTE_RENDERERS={
   hold: renderHoldPage,
   repairs: renderRepairsPage,
   leads: renderLeadsPage,
+  stores: renderStoresPage,
   timeline: renderTimelinePage,
   production: renderProductionPage,
   costs: renderCostsPage,
@@ -1438,6 +1441,7 @@ const ROUTE_RENDERERS={
 
 function router(){
   const route=currentRoute(), param=currentParam();
+  if(route==='order' && param){ [700,2500,6000].forEach(ms=>setTimeout(()=>{ try{ refMountOrderPage(param); }catch(e){} },ms)); }
   [60,400,1500].forEach(ms=>setTimeout(()=>{ try{ addPageTip(currentRoute()); }catch(e){} },ms));
   if(!canOpen(route)){ location.replace('#/'+homeRoute()); return; }
   renderSidebar();
@@ -6997,6 +7001,7 @@ function kpiInvoiceRow(inv){
   return {
     num:String(kpiPick(s,['order_id','invoice_no','invoice_number','invoice_id','id'])||''),
     ticket:String(kpiPick(s,['ticket_order_id','ticket.order_id','ticket_no','ticket_id'])||''),
+    dbId:String(s.id||''),
     customer:String(kpiPick(s,['customer.fullName','customer.fullname','customer.name','customer_name','customer'])||''),
     date:kpiDate(kpiPick(s,['created_date','invoice_date','date','created_at','created_on'])),
     total:kpiCash(kpiPick(s,['total','grand_total','net_total','total_amount'])),
@@ -7039,6 +7044,7 @@ function kpiPayRow(x){
     ref:String(kpiPick(x,['invoice_order_id','invoice_no','invoice_id','order_id','ticket_id','reference'])||''),
     customer:String(kpiPick(x,['customer_name','customer.fullName','customer.name','customer'])||''),
     who:String(kpiPick(x,['employee_name','employee','user_name','created_by'])||''),
+    invDb:String(x.invoice_db_id||''),
     amount, skip:''
   };
 }
@@ -7155,7 +7161,7 @@ async function renderKpiPage(){
         <button class="btn btn-ghost btn-sm" onclick="kpiExport()">⬇ Export</button>
       </div></div>
      <div id="kpi-body"><div class="card"><div class="empty">Loading…</div></div></div>`;
-  await Promise.all([loadKpiWeeks(), loadKpiUploads(), loadKpiExpenses()]);
+  await Promise.all([loadKpiWeeks(), loadKpiUploads(), loadKpiExpenses(), loadStores()]);
   drawKpi();
   if(kpiWeeks===null) return;
   // Keep this week and last week fresh without anyone pressing anything
@@ -7198,7 +7204,7 @@ function kpiIssues(){
       out.push({k, sev:2, txt:'Payments don\'t match RepairDesk\'s own total'+(t&&d?' ('+money(t.pay)+' here vs '+money(d.rdPayTotal)+')':'')}); }
     if(!r.at && !kpiBusy[k]) out.push({k, sev:1, txt:'Not pulled from RepairDesk yet'});
     if(done && r.pay && r.fees==null) out.push({k, sev:1, txt:'No card fees — upload the Batch Report'});
-    if(done && r.pay && r.labor==null) out.push({k, sev:1, txt:'No labor — upload the payroll file'});
+    if(done && r.pay && r.labor==null) out.push({k, sev:1, txt:'No labor — upload the payroll file or add labor lines'});
     else if(done && r.laborDays && r.laborDays<6) out.push({k, sev:1, txt:'Labor covers only '+r.laborDays+' of 6 days'});
     if(done && r.profit!=null && r.profit<0) out.push({k, sev:1, txt:'Profit is negative ('+money(r.profit)+')'});
   });
@@ -7222,11 +7228,13 @@ function kpiCellsFor(k){
   const imp   = kpiImported(k);
   const fees  = imp&&imp.feeN ? imp.fees : (w.cc_fees!=null?+w.cc_fees:null);
   const net   = pay!=null ? pay-(tax||0)-(fees||0) : null;
-  const labor = imp&&imp.laborDays ? imp.labor : (w.labor!=null?+w.labor:null);
+  const payroll = imp&&imp.laborDays ? imp.labor : (w.labor!=null?+w.labor:null);
+  const lines = expensesForWeek(k,true).total;                  // labor lines typed in
+  const labor = payroll!=null||lines!=null ? (payroll||0)+(lines||0) : null;
   const after = net!=null && labor!=null ? net-labor : null;     // what's left once the team is paid
   const exp   = expensesForWeek(k).total;                       // everything added by hand
   const profit= net!=null ? net-(labor||0)-(exp||0) : null;     // what's actually left
-  return {k, sales, pay, tax, fees, net, labor, after, exp, profit, feeN:imp?imp.feeN:0, laborDays:imp?imp.laborDays:0, at:(d&&d.pulledAt)||w.pulled_at||null,
+  return {k, sales, pay, tax, fees, net, labor, payroll, laborLines:lines, after, exp, profit, feeN:imp?imp.feeN:0, laborDays:imp?imp.laborDays:0, at:(d&&d.pulledAt)||w.pulled_at||null,
           err:d&&(d.invErr||d.payErr)?[d.invErr&&'invoices: '+d.invErr, d.payErr&&'payments: '+d.payErr].filter(Boolean).join(' · '):'',
           mismatch:d&&d.rdPayTotal!=null&&t&&t.pay!=null&&Math.abs(d.rdPayTotal-t.pay)>0.5};
 }
@@ -7285,7 +7293,7 @@ function drawKpi(){
         <td>${kpiNum(r.tax,r.k,'tax')}</td>
         <td>${r.fees!=null?`<span class="clickable" style="color:var(--orange)" onclick="kpiEdit('${r.k}')">${money(r.fees)}</span>${r.feeN?`<div style="font-size:10.5px;color:var(--ink3)">${r.feeN} batch${r.feeN!==1?'es':''}</div>`:''}`:`<button class="btn btn-ghost btn-sm" onclick="kpiEdit('${r.k}')">+ Add</button>`}</td>
         <td style="font-weight:700">${kpiNum(r.net,r.k,'net','var(--green)')}</td>
-        <td>${r.labor!=null?`<span class="clickable" onclick="kpiEdit('${r.k}')">${money(r.labor)}</span>${r.laborDays?`<div style="font-size:10.5px;color:${r.laborDays<6?'var(--orange)':'var(--ink3)'}">${r.laborDays<6?r.laborDays+' of 6 days':'payroll'}</div>`:''}`:`<button class="btn btn-ghost btn-sm" onclick="kpiEdit('${r.k}')">+ Add</button>`}</td>
+        <td>${r.labor!=null?`<span class="clickable" onclick="kpiShow('${r.k}','net')">${money(r.labor)}</span>${r.laborDays?`<div style="font-size:10.5px;color:${r.laborDays<6?'var(--orange)':'var(--ink3)'}">${r.laborDays<6?r.laborDays+' of 6 days':'payroll'}${r.laborLines?' + lines':''}</div>`:r.laborLines?'<div style="font-size:10.5px;color:var(--ink3)">'+(r.payroll!=null?'payroll + lines':'labor lines')+'</div>':''}`:`<button class="btn btn-ghost btn-sm" onclick="kpiEdit('${r.k}')">+ Add</button>`}</td>
         <td style="font-weight:700">${kpiNum(r.after,r.k,'after',r.after!=null&&r.after<0?'var(--red)':'')}</td>
         <td>${r.exp!=null?kpiNum(r.exp,r.k,'exp','var(--orange)'):`<span class="clickable" style="color:var(--ink3)" onclick="kpiShow('${r.k}','exp')">—</span>`}</td>
         <td style="font-weight:800">${kpiNum(r.profit,r.k,'profit',r.profit!=null&&r.profit<0?'var(--red)':'')}</td>
@@ -7326,7 +7334,7 @@ function drawKpi(){
       <div style="font-size:12px;color:var(--ink3);margin-top:10px">Sales and payments won't match each other exactly, and that's expected: a job invoiced this week may be paid next week, or was paid as a deposit last week.
         <span class="clickable" onclick="kpiTestTransactionLog()">Check the payments connection</span> ·
         <span class="clickable" onclick="kpiTestTax()">Check the invoices connection</span></div>
-    </div>`+kpiExpensesHtml()+kpiUploadsHtml();
+    </div>`+kpiExpensesHtml(true)+kpiExpensesHtml()+kpiUploadsHtml();
 }
 
 // ---------- tap a number: every row behind it ----------
@@ -7387,7 +7395,7 @@ async function kpiShow(key, which){
     const line=(l,v,sign,col)=>`<tr><td>${l}</td><td style="text-align:right;font-weight:700;${col?'color:'+col:''}">${v==null?'—':sign+money(v)}</td></tr>`;
     body=`<table style="font-size:14px;max-width:360px">${line('Payments taken',c.pay,'')}${line('Sales tax',c.tax,'− ')}${line('Card fees',c.fees,'− ','var(--orange)')}
       <tr><td style="border-top:2px solid var(--border);font-weight:800">Net</td><td style="border-top:2px solid var(--border);text-align:right;font-weight:800;color:var(--green)">${c.net==null?'—':money(c.net)}</td></tr>
-      ${line('Labor',c.labor,'− ')}
+      ${c.laborLines!=null?line('Labor — payroll',c.payroll,'− ')+expensesForWeek(key,true).list.map(r=>line('<span style="color:var(--ink3)">Labor — '+esc(r.x.name)+'</span>',r.amt,'− ')).join(''):line('Labor',c.labor,'− ')}
       <tr><td style="border-top:2px solid var(--border);font-weight:800">After labor</td><td style="border-top:2px solid var(--border);text-align:right;font-weight:800">${c.after==null?'—':money(c.after)}</td></tr>
       ${expensesForWeek(key).list.map(r=>line('<span style="color:var(--ink3)">'+esc(r.x.name)+'</span>',r.amt,'− ','var(--orange)')).join('')}
       <tr><td style="border-top:2px solid var(--border);font-weight:800">Profit</td><td style="border-top:2px solid var(--border);text-align:right;font-weight:800;color:${c.profit!=null&&c.profit<0?'var(--red)':'var(--ink)'}">${c.profit==null?'—':money(c.profit)}</td></tr></table>
@@ -7397,6 +7405,7 @@ async function kpiShow(key, which){
   openModal(`<span class="modal-close" onclick="closeModal()">✕</span>
     <h3 style="margin-bottom:2px">${title}</h3>
     <div style="font-size:12px;color:var(--ink3);margin-bottom:12px">Week of ${weekLabel(key)}${d.pulledAt?' · pulled '+kpiAgo(d.pulledAt):''}</div>
+    ${(which==='sales'||which==='pay')?kpiByStoreHtml(key,which):''}
     ${body}
     <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
       <button class="btn btn-sm" onclick="closeModal();kpiPullWeek('${key}').then(()=>kpiShow('${key}','${which}'))">⟳ Pull again</button>
@@ -7425,7 +7434,7 @@ function kpiEdit(key){
     <h3 style="margin-bottom:2px">Week of ${weekLabel(key)}</h3>
     <div style="font-size:12px;color:var(--ink3);margin-bottom:14px">Card fees are always typed in. The others fill themselves when you pull — only change them to correct something.</div>
     ${f('ke-fees','Card fees paid',c.fees,c.feeN?'⚠️ This week comes from '+c.feeN+' uploaded batches — a number typed here is ignored while they\'re there':'Easier: 💳 Card fees file at the top fills every week from the Batch Report')}
-    ${f('ke-labor','Labor',c.labor,c.laborDays?'⚠️ This week comes from uploaded payroll ('+c.laborDays+' days) — a number typed here is ignored while it\'s there':'Easier: 👷 Payroll file at the top spreads payroll over the right weeks')}
+    ${f('ke-labor','Labor — payroll',c.payroll,c.laborDays?'⚠️ This week comes from uploaded payroll ('+c.laborDays+' days) — a number typed here is ignored while it\'s there':'Easier: 👷 Payroll file at the top spreads payroll over the right weeks')}
     ${f('ke-pay','Payments taken',c.pay,'Pulling again will replace this')}
     ${f('ke-tax','Sales tax',c.tax,'Pulling again will replace this')}
     ${f('ke-sales','New sales',c.sales,'Pulling again will replace this')}
@@ -7822,19 +7831,23 @@ function expenseInWeek(x, wk){
   }
   return Math.round(total*100)/100;
 }
-function expensesForWeek(wk){
+// Labor lines (section 12) are kept with the expenses, category "Labor", and count in the
+// Labor column instead: fixed weekly pay that carries over, one-off pay, monthly pay.
+function isLaborLine(x){ return /^labor$/i.test(String(x&&x.category||'').trim()); }
+function expensesForWeek(wk, labor){
   if(!kpiExpenses) return {total:null, list:[]};
-  const list=kpiExpenses.map(x=>({x, amt:expenseInWeek(x,wk)})).filter(r=>r.amt>0);
+  const list=kpiExpenses.filter(x=>!!labor===isLaborLine(x)).map(x=>({x, amt:expenseInWeek(x,wk)})).filter(r=>r.amt>0);
   return {total:list.length?Math.round(list.reduce((a,r)=>a+r.amt,0)*100)/100:null, list};
 }
 function expActive(x){ return x.kind!=='once' && (!x.end_date || _expDay(x.end_date)>=_expDay(kpiDayIso(new Date()))); }
 function expPerWeek(x){ return x.kind==='weekly'?+x.amount : x.kind==='monthly'?(+x.amount)*12/52 : 0; }
 
-function kpiExpensesHtml(){
-  if(kpiExpenses===null) return `<div class="card" style="font-size:13px"><div class="card-label">Expenses</div>
+function kpiExpensesHtml(labor){
+  if(kpiExpenses===null) return labor?'':`<div class="card" style="font-size:13px"><div class="card-label">Expenses</div>
     To add your own expenses, run <strong>add-kpi-expenses.sql</strong> in Supabase once, then reload.</div>`;
-  const recurring=kpiExpenses.filter(x=>x.kind!=='once').sort((a,b)=>(expActive(b)-expActive(a))||String(a.name).localeCompare(String(b.name)));
-  const once=kpiExpenses.filter(x=>x.kind==='once').sort((a,b)=>String(b.start_date).localeCompare(String(a.start_date)));
+  const mine=kpiExpenses.filter(x=>!!labor===isLaborLine(x));
+  const recurring=mine.filter(x=>x.kind!=='once').sort((a,b)=>(expActive(b)-expActive(a))||String(a.name).localeCompare(String(b.name)));
+  const once=mine.filter(x=>x.kind==='once').sort((a,b)=>String(b.start_date).localeCompare(String(a.start_date)));
   const perWeek=recurring.filter(expActive).reduce((a,x)=>a+expPerWeek(x),0);
   const fmtD=iso=>iso?_expDay(iso).toLocaleDateString([], {month:'short',day:'numeric',year:'numeric'}):'';
   const row=x=>{
@@ -7846,11 +7859,23 @@ function kpiExpensesHtml(){
       <td style="font-size:12px;white-space:nowrap">${EXP_KIND[x.kind]||x.kind}</td>
       <td style="font-size:12px;white-space:nowrap">${x.kind==='once'?fmtD(x.start_date):'from '+fmtD(x.start_date)+(x.end_date?'<br>until '+fmtD(x.end_date):'')}</td>
       <td style="white-space:nowrap;text-align:right">
-        <button class="btn btn-ghost btn-sm" onclick="expEdit(${x.id})">Edit</button>
+        <button class="btn btn-ghost btn-sm" onclick="expEdit(${x.id}${labor?",'Labor'":''})">Edit</button>
         ${x.kind!=='once'&&expActive(x)?`<button class="btn btn-ghost btn-sm" onclick="expStop(${x.id})">Stop</button>`:''}
         <button class="btn btn-ghost btn-sm" title="Delete" onclick="expDelete(${x.id})">🗑️</button></td></tr>`;
   };
-  const head='<thead><tr><th>Expense</th><th>Category</th><th style="text-align:right">Amount</th><th>How often</th><th>When</th><th></th></tr></thead>';
+  const head='<thead><tr><th>'+(labor?'Labor line':'Expense')+'</th><th>'+(labor?'':'Category')+'</th><th style="text-align:right">Amount</th><th>How often</th><th>When</th><th></th></tr></thead>';
+  if(labor) return `<div class="card" id="kpi-labor">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
+      <div><div class="card-label" style="margin:0">Labor lines</div>
+        <div style="font-size:12px;color:var(--ink3)">Pay typed in by hand — fixed weekly pay carries over to every new week until you change or stop it${perWeek?` — currently <strong style="color:var(--ink)">${money(perWeek)}</strong> a week`:''}. Added to payroll from the uploaded file in the Labor column.</div></div>
+      <button class="btn btn-gold btn-sm" onclick="expEdit(null,'Labor')">+ Add labor line</button>
+    </div>
+    ${recurring.length?`<div style="font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--ink3);margin:6px 0 4px">FIXED — EVERY WEEK / EVERY MONTH</div>
+      <div style="overflow-x:auto"><table style="font-size:13px">${head}<tbody>${recurring.map(row).join('')}</tbody></table></div>`:''}
+    ${once.length?`<div style="font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--ink3);margin:14px 0 4px">ONE TIME (e.g. a 1099 payment)</div>
+      <div style="overflow-x:auto;max-height:300px;overflow-y:auto"><table style="font-size:13px">${head}<tbody>${once.map(row).join('')}</tbody></table></div>`:''}
+    ${!recurring.length&&!once.length?'<div style="color:var(--ink3);font-size:13px">No labor lines yet. Add owner pay, manager pay, 1099 payments — anything not in the payroll file.</div>':''}
+  </div>`;
   return `<div class="card" id="kpi-expenses">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px">
       <div><div class="card-label" style="margin:0">Expenses</div>
@@ -7865,20 +7890,21 @@ function kpiExpensesHtml(){
   </div>`;
 }
 
-function expEdit(id){
+function expEdit(id, preset){
   const x=id?(kpiExpenses||[]).find(e=>e.id===id):null;
   if(kpiExpenses===null){ alert('Run add-kpi-expenses.sql in Supabase first, then reload.'); return; }
   const today=kpiDayIso(new Date());
-  const kind=x?x.kind:'once';
+  const labor=preset==='Labor'||(x&&isLaborLine(x));
+  const kind=x?x.kind:(labor?'weekly':'once');
   openModal(`<span class="modal-close" onclick="closeModal()">✕</span>
-    <h3 style="margin-bottom:12px">${x?'Edit expense':'Add an expense'}</h3>
-    <div class="field" style="margin-bottom:10px"><label>What is it?</label>
-      <input id="ex-name" value="${esc(x?x.name:'')}" placeholder="e.g. Shop rent, Yossi (cash), Lacquer order"></div>
+    <h3 style="margin-bottom:12px">${labor?(x?'Edit labor line':'Add a labor line'):(x?'Edit expense':'Add an expense')}</h3>
+    <div class="field" style="margin-bottom:10px"><label>${labor?'Who / what pay?':'What is it?'}</label>
+      <input id="ex-name" value="${esc(x?x.name:'')}" placeholder="${labor?'e.g. Owner pay, Manager pay, 1099 — Yossi':'e.g. Shop rent, Yossi (cash), Lacquer order'}"></div>
     <div style="display:flex;gap:10px;flex-wrap:wrap">
       <div class="field" style="margin-bottom:10px;flex:1;min-width:140px"><label>Amount</label>
         <input id="ex-amt" inputmode="decimal" value="${x?(+x.amount).toFixed(2):''}" placeholder="0.00"></div>
-      <div class="field" style="margin-bottom:10px;flex:1;min-width:160px"><label>Category</label>
-        <input id="ex-cat" list="ex-cats" value="${esc(x?x.category||'':'')}" placeholder="Choose or type">
+      <div class="field" style="margin-bottom:10px;flex:1;min-width:160px;${labor?'display:none':''}"><label>Category</label>
+        <input id="ex-cat" list="ex-cats" value="${esc(labor?'Labor':(x?x.category||'':''))}" placeholder="Choose or type">
         <datalist id="ex-cats">${[...new Set(EXP_CATS.concat((kpiExpenses||[]).map(e=>e.category).filter(Boolean)))].map(c=>`<option value="${esc(c)}">`).join('')}</datalist></div>
     </div>
     <div class="field" style="margin-bottom:10px"><label>How often?</label>
@@ -7893,6 +7919,9 @@ function expEdit(id){
         <input type="date" id="ex-end" value="${x&&x.end_date?String(x.end_date).slice(0,10):''}"></div>
     </div>
     <div id="ex-how" style="font-size:11.5px;color:var(--ink3);margin:-4px 0 10px"></div>
+    ${x&&x.kind!=='once'?`<div class="field" style="margin-bottom:10px;background:var(--surface2);border-radius:9px;padding:9px 11px"><label>If you change the amount, from when?</label>
+      <input type="date" id="ex-from" value="${today}" style="margin-top:4px">
+      <div style="font-size:11px;color:var(--ink3);margin-top:4px">Weeks before this date keep the old amount. Clear the date to change every week it ever covered.</div></div>`:''}
     <div class="field" style="margin-bottom:10px"><label>Note <span style="color:var(--ink3);font-weight:400">(optional)</span></label>
       <input id="ex-notes" value="${esc(x?x.notes||'':'')}"></div>
     <div id="ex-err" style="color:var(--red);font-size:12.5px;min-height:16px;margin-bottom:6px"></div>
@@ -7922,6 +7951,17 @@ async function expSave(id){
   const row={name, amount:Math.round(amount*100)/100, category:v('ex-cat').trim()||null, kind, start_date:start, end_date:end,
              notes:v('ex-notes').trim()||null, updated_at:new Date().toISOString()};
   if(!id) row.created_by=meName();
+  // A fixed line whose amount changed: keep the old amount for the weeks before the
+  // chosen date — end the old line the day before and start a new one
+  const old=id?(kpiExpenses||[]).find(e=>e.id===id):null, from=v('ex-from');
+  if(old && old.kind!=='once' && kind!=='once' && from && Math.abs((+old.amount)-row.amount)>0.004 && from>String(old.start_date).slice(0,10)){
+    const dayBefore=kpiDayIso(new Date(_expDay(from).getTime()-86400000));
+    const r1=await sb('kpi_expenses?id=eq.'+id,{method:'PATCH',headers:{'Prefer':'return=minimal'},body:JSON.stringify({end_date:dayBefore, updated_at:new Date().toISOString()})});
+    const r2=r1.ok?await sb('kpi_expenses',{method:'POST',headers:{'Prefer':'return=minimal'},body:JSON.stringify({...row, start_date:from, created_by:meName()})}):r1;
+    if(!r2.ok){ err.textContent='Could not save (HTTP '+r2.status+')'; return; }
+    closeModal(); toast('✅ '+name+' is '+money(row.amount)+' from '+from+' on — earlier weeks keep '+money(+old.amount));
+    await loadKpiExpenses(); drawKpi(); return;
+  }
   const r=id
     ? await sb('kpi_expenses?id=eq.'+id,{method:'PATCH',headers:{'Prefer':'return=minimal'},body:JSON.stringify(row)})
     : await sb('kpi_expenses',{method:'POST',headers:{'Prefer':'return=minimal'},body:JSON.stringify(row)});
@@ -7945,6 +7985,526 @@ async function expDelete(id){
   if(r.ok){ toast('Deleted'); await loadKpiExpenses(); drawKpi(); } else toast('Could not delete');
 }
 
+
+// ========================================================================
+// STORES — store/salesman referrals, store leads, commissions (section 14)
+// ========================================================================
+// Everyone can see and set WHO referred a ticket ("Referred by: Heritage") — workers need
+// to know where a piece came from. Rates, money, reports and invoices are on the Stores
+// page, which only the admin login (Aron) can open.
+// Commission is always on payments actually RECEIVED, by payment date: RepairDesk's
+// transaction log → the invoice it paid → that invoice's ticket → the ticket's store.
+let storeRefs=null, storeLeads=[], storeInvoices=[], storesOk=null, _storesLoading=null;
+async function loadStores(force){
+  if(storeRefs && !force) return;
+  if(_storesLoading && !force) return _storesLoading;
+  _storesLoading=(async()=>{
+    try{
+      const [a,b]=await Promise.all([sbList('store_refs?select=*&order=name.asc',2), sbList('store_leads?select=*&order=lead_date.desc&limit=5000',2)]);
+      storeRefs=a; storeLeads=b; storesOk=true;
+      if(isOwner()){ try{ storeInvoices=await sbList('store_invoices?select=*&order=created_at.desc&limit=2000',2); }catch(e){ storeInvoices=[]; } }
+    }catch(e){ storesOk=false; storeRefs=[]; storeLeads=[]; }
+    _storesLoading=null;
+  })();
+  return _storesLoading;
+}
+function storeById(id){ return (storeRefs||[]).find(s=>String(s.id)===String(id))||null; }
+function storeTagOf(oid){ const o=String(oid||'').toUpperCase(); return (storeLeads||[]).find(l=>l.order_id && String(l.order_id).toUpperCase()===o)||null; }
+function storeNameOf(oid){ const t=storeTagOf(oid); const s=t&&storeById(t.store_id); return s?s.name:''; }
+function storeTicket(oid){ return (allTickets||[]).find(t=>getOrderId(t)===oid)||null; }
+function storePhone(v){ const d=String(v||'').replace(/\D/g,''); return d.length>=10?d.slice(-10):''; }
+function storeCash(v){ const n=parseFloat(String(v==null?'':v).replace(/[^0-9.\-]/g,'')); return isNaN(n)?0:n; }
+
+// ---------- "Referred by" on a ticket — for everyone, no money ----------
+function refBoxHtml(oid){
+  if(storesOk===false) return '';
+  if(storeRefs===null){ loadStores().then(()=>{ document.querySelectorAll('.ref-box[data-oid="'+oid+'"]').forEach(el=>{ el.outerHTML=refBoxHtml(oid); }); }); return '<div class="ref-box" data-oid="'+esc(oid)+'"></div>'; }
+  const tag=storeTagOf(oid), st=tag&&storeById(tag.store_id);
+  const opts=(storeRefs||[]).filter(s=>s.active!==false||(st&&s.id===st.id));
+  if(!opts.length) return '';
+  return `<div class="ref-box" data-oid="${esc(oid)}" style="margin-top:10px;font-size:13px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+    <span style="font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--ink3)">REFERRED BY</span>
+    <select onchange="refSet('${jsstr(oid)}',this.value)" style="width:auto;padding:5px 8px;font-size:12.5px">
+      <option value="">— nobody —</option>${opts.map(s=>`<option value="${s.id}"${st&&st.id===s.id?' selected':''}>${esc(s.name)}</option>`).join('')}</select>
+    ${st?`<span class="clickable" style="font-size:12px" onclick="refPieces('${jsstr(oid)}')" title="Only some pieces came through ${esc(st.name)}?">${tag.item_ids&&tag.item_ids.length?'only '+tag.item_ids.length+' piece'+(tag.item_ids.length!==1?'s':''):'whole ticket'} ✎</span>`:''}
+  </div>`;
+}
+function refRedraw(oid){
+  document.querySelectorAll('.ref-box[data-oid="'+oid+'"]').forEach(el=>{ el.outerHTML=refBoxHtml(oid); });
+  if(currentRoute()==='stores') storesDraw();
+}
+async function refSet(oid, storeId){
+  const tag=storeTagOf(oid);
+  const H={'Prefer':'return=representation'};
+  try{
+    if(!storeId){
+      if(!tag) return;
+      // A lead the store sent stays as a lead; a plain tag goes away
+      const r=(tag.customer||tag.phone)
+        ? await sb('store_leads?id=eq.'+tag.id,{method:'PATCH',headers:H,body:JSON.stringify({order_id:null,item_ids:null,status:'open',updated_at:new Date().toISOString()})})
+        : await sb('store_leads?id=eq.'+tag.id,{method:'DELETE'});
+      if(!r.ok) throw new Error('HTTP '+r.status);
+      toast('Referral removed');
+    } else if(tag){
+      const r=await sb('store_leads?id=eq.'+tag.id,{method:'PATCH',headers:H,body:JSON.stringify({store_id:+storeId,updated_at:new Date().toISOString()})});
+      if(!r.ok) throw new Error('HTTP '+r.status);
+      toast('✓ Referred by '+(storeById(storeId)||{}).name);
+    } else {
+      const t=storeTicket(oid), c=t&&t.summary&&t.summary.customer||{};
+      const made=t&&kpiDate(t.summary.created_date);
+      const r=await sb('store_leads',{method:'POST',headers:H,body:JSON.stringify({store_id:+storeId, order_id:oid, status:'ordered',
+        lead_date:made?kpiDayIso(made):kpiDayIso(new Date()), customer:getCustomerName(t||{})||null, phone:storePhone(c.mobile||c.phone)||null, created_by:meName()})});
+      if(!r.ok){ let why=''; try{ why=(await r.json()).message||''; }catch(e){} throw new Error(/relation|does not exist/i.test(why)?'run add-stores.sql in Supabase':why||('HTTP '+r.status)); }
+      toast('✓ Referred by '+(storeById(storeId)||{}).name);
+    }
+  }catch(e){ toast('Could not save: '+(e.message||e)); }
+  await loadStores(true); refRedraw(oid);
+}
+function refPieces(oid){
+  const tag=storeTagOf(oid); if(!tag) return;
+  const t=storeTicket(oid);
+  const pcs=t?piecesOf(oid, t.devices||[]):[];
+  if(!pcs.length){ toast('The pieces of '+oid+' haven\'t loaded yet'); return; }
+  const sel=new Set(tag.item_ids||[]);
+  openModal(`<span class="modal-close" onclick="closeModal()">✕</span><h3>Which pieces came through ${esc((storeById(tag.store_id)||{}).name||'the store')}?</h3>
+    <div style="font-size:12.5px;color:var(--ink3);margin-bottom:10px">Leave all unticked for the whole ticket.</div>
+    ${pcs.map(p=>`<label style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);font-size:13.5px"><input type="checkbox" class="refp" value="${esc(p.itemId)}" ${sel.has(p.itemId)?'checked':''}> <span style="flex:1">${esc((p.dev.device&&p.dev.device.name)||'Item')}</span><span style="font-size:11px;color:var(--ink3)">${esc(p.itemId)}</span></label>`).join('')}
+    <button class="btn btn-gold btn-block" style="margin-top:12px" onclick="refPiecesSave('${jsstr(oid)}')">Save</button>`);
+}
+async function refPiecesSave(oid){
+  const tag=storeTagOf(oid); if(!tag) return;
+  const ids=[...document.querySelectorAll('.refp:checked')].map(c=>c.value);
+  const r=await sb('store_leads?id=eq.'+tag.id,{method:'PATCH',headers:{'Prefer':'return=minimal'},body:JSON.stringify({item_ids:ids.length?ids:null,updated_at:new Date().toISOString()})});
+  if(!r.ok){ toast('Could not save'); return; }
+  closeModal(); toast(ids.length?'✓ '+ids.length+' piece'+(ids.length!==1?'s':'')+' only':'✓ Whole ticket');
+  await loadStores(true); refRedraw(oid);
+}
+// Order page: put the box under the heading once the page is drawn
+function refMountOrderPage(oid){
+  if(currentRoute()!=='order' || document.getElementById('ref-order-box')) return;
+  const head=document.querySelector('#content .page-head'); if(!head) return;
+  const div=document.createElement('div'); div.id='ref-order-box'; div.className='card'; div.style.padding='10px 14px';
+  div.innerHTML=refBoxHtml(oid);
+  head.insertAdjacentElement('afterend', div);
+}
+
+// ---------- share of a ticket that came through the store ----------
+function refShare(oid, tag){
+  if(!tag.item_ids||!tag.item_ids.length) return 1;
+  const t=storeTicket(oid); if(!t) return 1;
+  const pcs=piecesOf(oid, t.devices||[]);
+  const price=p=>storeCash(p.dev.price!=null?p.dev.price:(p.dev.total||0));
+  const all=pcs.reduce((a,p)=>a+price(p),0); if(!all) return 1;
+  const mine=pcs.filter(p=>tag.item_ids.includes(p.itemId)).reduce((a,p)=>a+price(p),0);
+  return Math.max(0,Math.min(1,mine/all));
+}
+
+// ---------- payments → invoices → tickets ----------
+let invTicket={};
+try{ invTicket=JSON.parse(localStorage.getItem('glint_inv_ticket')||'{}')||{}; }catch(e){ invTicket={}; }
+function invTicketSave(){ try{ localStorage.setItem('glint_inv_ticket', JSON.stringify(invTicket)); }catch(e){} }
+function storeDayStart(iso){ return new Date(iso+'T00:00:00'); }
+async function storePaymentsRange(fromIso, toIso, onPage){
+  const s=storeDayStart(fromIso), e=storeDayStart(toIso); e.setDate(e.getDate()+1);
+  const base='?from='+Math.floor(s/1000)+'&to='+(Math.floor(e/1000)-1)+'&Type_id=1,2';
+  const out=[], seen=new Set(); let worked=false, lastErr=null;
+  for(const pth of ['report/transactionlogs','v1/report/transactionlogs']){
+    for(let page=1; page<=200; page++){
+      let data;
+      try{ data=kpiCheckReply(await fetchRD(pth+base+'&page='+page+'&pagesize=100')); }
+      catch(err){ if(/no result/i.test(String(err&&err.message))){ worked=true; } else lastErr=err; break; }
+      if(page===1) worked=worked||!!(data.results||data.summary);
+      let fresh=0;
+      (data.results||[]).forEach(x=>{
+        const id=JSON.stringify(x); if(seen.has(id)) return; seen.add(id); fresh++;
+        const r=kpiPayRow(x);
+        r.invDb=String(x.invoice_db_id||''); r.invNo=String(x.id||''); r.custId=String(x.customer_id||'');
+        if(r.date && (r.date<s || r.date>=e)) r.skip='outside the dates';
+        out.push(r);
+      });
+      if(onPage) onPage(page);
+      const tp=parseInt((data.pagination||{}).total_pages,10);
+      if(!fresh || (tp && page>=tp)) break;
+    }
+    if(worked) break;
+  }
+  if(!worked) throw (lastErr||new Error('the transaction log did not answer'));
+  return out;
+}
+// Which ticket each invoice belongs to — read from RepairDesk's invoice list, going back
+// in 60-day steps (a deposit can be months older than the payment), kept on this device
+async function storeFillInvoiceMap(ids, toIso, onStep){
+  const missing=()=>ids.filter(i=>i&&!invTicket[i]);
+  let end=storeDayStart(toIso); end.setDate(end.getDate()+1);
+  for(let step=0; step<8 && missing().length; step++){
+    const start=new Date(end); start.setDate(start.getDate()-60);
+    for(let page=1; page<=60; page++){
+      let data;
+      try{ data=kpiCheckReply(await fetchRD('invoices?from_date='+Math.floor(start/1000)+'&to_date='+(Math.floor(end/1000)-1)+'&page='+page+'&pagesize=50')); }
+      catch(e){ break; }
+      const list=data.invoiceData||data.results||[];
+      list.forEach(inv=>{ const sm=inv.summary||inv; const id=String(sm.id||''); const o=(sm.ticket&&sm.ticket.order_id)||'';
+        if(id) invTicket[id]=o||'-'; });
+      const tp=parseInt((data.pagination||{}).total_pages,10)||1;
+      if(!list.length || page>=tp) break;
+    }
+    if(onStep) onStep(step+1);
+    end=start;
+  }
+  invTicketSave();
+}
+function invOrderOf(p){ const o=invTicket[p.invDb]; return o&&o!=='-'?o:''; }
+async function storeCommission(fromIso, toIso, progress){
+  progress&&progress('Reading payments from RepairDesk…');
+  const pays=await storePaymentsRange(fromIso, toIso, pg=>progress&&progress('Reading payments… page '+pg));
+  progress&&progress('Matching payments to tickets…');
+  await storeFillInvoiceMap([...new Set(pays.map(p=>p.invDb))], toIso, st=>progress&&progress('Matching payments to tickets… ('+(st*2)+' months back)'));
+  const per={};
+  const live=pays.filter(p=>!p.skip);
+  live.forEach(p=>{
+    const oid=invOrderOf(p); if(!oid) return;
+    const tag=storeTagOf(oid); if(!tag) return;
+    const st=storeById(tag.store_id); if(!st) return;
+    const share=refShare(oid, tag), counted=Math.round(p.amount*share*100)/100;
+    const o=per[st.id]=per[st.id]||{store:st, rows:[], received:0, counted:0};
+    o.rows.push({date:p.date, oid, customer:p.customer, method:p.method, type:p.type, amount:p.amount, share, counted});
+    o.received+=p.amount; o.counted+=counted;
+  });
+  Object.values(per).forEach(o=>{ o.rate=o.store.rate!=null?+o.store.rate:null; o.commission=o.rate!=null?Math.round(o.counted*o.rate)/100:null; });
+  return {per, total:live.reduce((a,p)=>a+p.amount,0), count:live.length, unmatched:live.filter(p=>!invOrderOf(p)).length};
+}
+
+// ---------- the Stores page (admin only) ----------
+let storesTab=localStorage.getItem('glint_stores_tab')||'commission';
+let storesRange=null, storesCalc=null, storesBusy='', storesLeadF={store:'all', status:'all', q:''};
+let refDismissed={}; try{ refDismissed=JSON.parse(localStorage.getItem('glint_ref_dismissed')||'{}')||{}; }catch(e){}
+function storesMonthRange(off){ const d=new Date(); const s=new Date(d.getFullYear(), d.getMonth()+off, 1), e=new Date(d.getFullYear(), d.getMonth()+off+1, 0); return [kpiDayIso(s), kpiDayIso(e)]; }
+async function renderStoresPage(){
+  if(!isOwner()){ document.getElementById('content').innerHTML='<div class="card"><div class="empty">Only the admin can open Stores.</div></div>'; return; }
+  if(!storesRange){ const [a,b]=storesMonthRange(-1); storesRange={from:a, to:b}; }
+  document.getElementById('content').innerHTML=`
+    <div class="page-head"><div><div class="page-title">Stores</div>
+      <div class="page-sub">Stores and salesmen who send customers — their leads, and the commission on what those customers actually paid</div></div>
+      <div class="head-actions"><div class="seg">
+        ${[['commission','💲 Commission'],['leads','🧲 Leads'],['invoices','🧾 Invoices'],['setup','⚙️ Stores & rates']].map(([k,l])=>`<button class="${storesTab===k?'on':''}" onclick="storesSetTab('${k}')">${l}</button>`).join('')}
+      </div></div></div>
+    <div id="stores-body"><div class="card"><div class="empty">Loading…</div></div></div>`;
+  await loadStores(true);
+  if(!allTickets||!allTickets.length){ try{ await ensureTicketsLoaded(); }catch(e){} }
+  storesDraw();
+}
+function storesSetTab(k){ storesTab=k; try{ localStorage.setItem('glint_stores_tab',k); }catch(e){} renderStoresPage(); }
+function storesDraw(){
+  const el=document.getElementById('stores-body'); if(!el) return;
+  if(storesOk===false){ el.innerHTML='<div class="card"><div class="empty">Run <strong>add-stores.sql</strong> in Supabase once, then reload.</div></div>'; return; }
+  el.innerHTML = storesTab==='leads'?storesLeadsHtml() : storesTab==='invoices'?storesInvoicesHtml() : storesTab==='setup'?storesSetupHtml() : storesCommissionHtml();
+}
+
+// ----- Commission -----
+function storesCommissionHtml(){
+  const noRate=(storeRefs||[]).filter(s=>s.active!==false && s.rate==null);
+  const pre=(l,a,b)=>`<button class="btn btn-ghost btn-sm" onclick="storesRange={from:'${a}',to:'${b}'};storesCalc=null;storesDraw()">${l}</button>`;
+  const [tm1,tm2]=storesMonthRange(0), [lm1,lm2]=storesMonthRange(-1);
+  let res='';
+  if(storesBusy) res=`<div class="card"><div class="empty">${esc(storesBusy)}</div></div>`;
+  else if(!storesCalc) res=`<div class="card"><div class="empty">Pick the dates and press <strong>Work it out</strong>. It reads every payment in those dates from RepairDesk.</div></div>`;
+  else {
+    const c=storesCalc, list=Object.values(c.per).sort((a,b)=>b.counted-a.counted);
+    res=`<div style="font-size:12px;color:var(--ink3);margin:-2px 0 10px">${c.count} payments received ${esc(c.from)} → ${esc(c.to)}, ${money(c.total)} in all${c.unmatched?` · ${c.unmatched} couldn't be matched to a ticket (sales without a ticket)`:''}</div>`+
+      (list.length?list.map(o=>{
+        const inv=(storeInvoices||[]).filter(i=>String(i.store_id)===String(o.store.id) && !(i.date_to<c.from || i.date_from>c.to));
+        return `<div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
+            <div><div style="font-size:17px;font-weight:800">${esc(o.store.name)}</div>
+              <div style="font-size:12.5px;color:var(--ink3)">${o.rows.length} payment${o.rows.length!==1?'s':''} on ${new Set(o.rows.map(r=>r.oid)).size} ticket${new Set(o.rows.map(r=>r.oid)).size!==1?'s':''}</div></div>
+            <div style="display:flex;gap:22px;flex-wrap:wrap;text-align:right">
+              <div><div style="font-size:11px;color:var(--ink3)">Received</div><div style="font-weight:700">${money(o.received)}</div></div>
+              ${Math.abs(o.counted-o.received)>0.009?`<div><div style="font-size:11px;color:var(--ink3)">Their pieces</div><div style="font-weight:700">${money(o.counted)}</div></div>`:''}
+              <div><div style="font-size:11px;color:var(--ink3)">Rate</div><div style="font-weight:700">${o.rate!=null?o.rate+'%':`<span class="clickable" style="color:var(--red)" onclick="storesSetTab('setup')">set it</span>`}</div></div>
+              <div><div style="font-size:11px;color:var(--ink3)">Commission due</div><div style="font-size:20px;font-weight:800;color:var(--green)">${o.commission!=null?money(o.commission):'—'}</div></div>
+            </div></div>
+          ${inv.length?`<div style="font-size:12px;color:var(--orange);margin-top:6px">⚠️ Already invoiced for overlapping dates: ${inv.map(i=>esc(i.number||('#'+i.id))+' ('+esc(i.date_from)+' → '+esc(i.date_to)+')').join(', ')}</div>`:''}
+          <details style="margin-top:8px"><summary style="cursor:pointer;font-size:12.5px;color:var(--ink2)">Every payment</summary>
+            <table style="font-size:12.5px;margin-top:6px"><thead><tr><th>Date</th><th>Ticket</th><th>Customer</th><th>Method</th><th style="text-align:right">Paid</th><th style="text-align:right">Counted</th></tr></thead><tbody>
+            ${o.rows.sort((a,b)=>(a.date||0)-(b.date||0)).map(r=>`<tr><td style="white-space:nowrap">${r.date?r.date.toLocaleDateString([], {month:'short',day:'numeric'}):''}</td>
+              <td><span class="clickable" onclick="navigate('${h('order',r.oid).replace(/'/g,"\\'")}')">${esc(r.oid)}</span></td><td>${esc(r.customer||'')}</td><td>${esc(r.method||r.type||'')}</td>
+              <td style="text-align:right;${r.amount<0?'color:var(--red)':''}">${money(r.amount)}</td><td style="text-align:right">${money(r.counted)}${r.share<1?` <span style="font-size:10.5px;color:var(--ink3)">(${Math.round(r.share*100)}%)</span>`:''}</td></tr>`).join('')}
+            </tbody></table></details>
+          <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+            <button class="btn btn-gold btn-sm" ${o.commission==null?'disabled title="Set the rate first"':''} onclick="storesMakeInvoice(${o.store.id})">🧾 Create commission invoice</button>
+          </div></div>`; }).join('')
+      :'<div class="card"><div class="empty">None of the payments in these dates were on tickets referred by a store. Tag tickets with "Referred by" (on Orders or the order page), or on the Leads tab.</div></div>');
+  }
+  return `<div class="card">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <span class="shop-lbl">Payments received from</span><input type="date" id="st-from" value="${esc(storesRange.from)}" style="width:auto;padding:6px 8px">
+        <span class="shop-lbl">to</span><input type="date" id="st-to" value="${esc(storesRange.to)}" style="width:auto;padding:6px 8px">
+        ${pre('Last month',lm1,lm2)}${pre('This month',tm1,tm2)}
+        <button class="btn btn-gold btn-sm" ${storesBusy?'disabled':''} onclick="storesRun()">Work it out</button>
+      </div>
+      <div style="font-size:12px;color:var(--ink3);margin-top:8px">Commission = payments actually received in these dates on tickets referred by the store (only their pieces, if just some came through them) × the store's rate. Refunds come off.</div>
+      ${noRate.length?`<div style="font-size:12.5px;color:var(--orange);margin-top:6px">No rate yet for ${noRate.map(s=>esc(s.name)).join(', ')} — <span class="clickable" onclick="storesSetTab('setup')">set the rates</span>.</div>`:''}
+    </div>`+res;
+}
+async function storesRun(){
+  const a=(document.getElementById('st-from')||{}).value, b=(document.getElementById('st-to')||{}).value;
+  if(!a||!b||b<a){ toast('Pick the dates'); return; }
+  storesRange={from:a,to:b}; storesBusy='Reading payments from RepairDesk…'; storesDraw();
+  try{
+    const c=await storeCommission(a,b,msg=>{ storesBusy=msg; if(currentRoute()==='stores'&&storesTab==='commission') storesDraw(); });
+    storesCalc={...c, from:a, to:b};
+  }catch(e){ toast('Could not read RepairDesk: '+(e.message||e)); storesCalc=null; }
+  storesBusy=''; storesDraw();
+}
+async function storesMakeInvoice(storeId){
+  const c=storesCalc; if(!c) return; const o=c.per[storeId]; if(!o||o.commission==null) return;
+  const ym=c.from.slice(0,7).replace('-','');
+  const n=(storeInvoices||[]).filter(i=>String(i.store_id)===String(storeId)).length+1;
+  const number='COM-'+o.store.name.replace(/[^A-Za-z]/g,'').slice(0,4).toUpperCase()+'-'+ym+'-'+n;
+  if(!confirm('Create commission invoice '+number+' for '+o.store.name+'?\n\n'+c.from+' → '+c.to+'\nCommission: '+money(o.commission))) return;
+  const row={store_id:+storeId, number, date_from:c.from, date_to:c.to, payments_total:Math.round(o.counted*100)/100, rate:o.rate, commission:o.commission,
+    lines:o.rows.map(r=>({date:r.date?kpiDayIso(r.date):'', oid:r.oid, customer:r.customer, amount:r.amount, counted:r.counted})), created_by:meName()};
+  const r=await sb('store_invoices',{method:'POST',headers:{'Prefer':'return=representation'},body:JSON.stringify(row)});
+  if(!r.ok){ toast('Could not save — run add-stores.sql in Supabase'); return; }
+  let saved=null; try{ const j=await r.json(); saved=Array.isArray(j)?j[0]:j; }catch(e){}
+  await loadStores(true); toast('✅ '+number+' created'); storesSetTab('invoices');
+  if(saved) storesPrintInvoice(saved.id);
+}
+
+// ----- Invoices -----
+function storesInvoicesHtml(){
+  const by={};
+  (storeRefs||[]).forEach(s=>by[s.id]={s, inv:[], due:0, paid:0});
+  (storeInvoices||[]).forEach(i=>{ const o=by[i.store_id]; if(!o) return; o.inv.push(i); o.due+=+i.commission||0; o.paid+=+i.paid_amount||0; });
+  const list=Object.values(by).filter(o=>o.inv.length);
+  if(!list.length) return '<div class="card"><div class="empty">No commission invoices yet. Make one from the 💲 Commission tab.</div></div>';
+  const fd=v=>v?new Date(v).toLocaleDateString([], {month:'short',day:'numeric',year:'numeric'}):'';
+  return list.map(o=>`<div class="card">
+    <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;align-items:center">
+      <div style="font-size:17px;font-weight:800">${esc(o.s.name)}</div>
+      <div style="display:flex;gap:22px;text-align:right">
+        <div><div style="font-size:11px;color:var(--ink3)">Invoiced</div><div style="font-weight:700">${money(o.due)}</div></div>
+        <div><div style="font-size:11px;color:var(--ink3)">Paid</div><div style="font-weight:700">${money(o.paid)}</div></div>
+        <div><div style="font-size:11px;color:var(--ink3)">Balance due</div><div style="font-size:19px;font-weight:800;color:${o.due-o.paid>0.009?'var(--red)':'var(--green)'}">${money(o.due-o.paid)}</div></div>
+      </div></div>
+    <div style="overflow-x:auto;margin-top:8px"><table style="font-size:13px"><thead><tr><th>Invoice</th><th>Dates</th><th style="text-align:right">Commission</th><th>Sent to store</th><th>Paid</th><th></th></tr></thead><tbody>
+    ${o.inv.map(i=>`<tr><td style="font-weight:700">${esc(i.number||('#'+i.id))}<div style="font-size:11px;color:var(--ink3);font-weight:400">${fd(i.created_at)}${i.created_by?' · '+esc(i.created_by):''}</div></td>
+      <td style="white-space:nowrap">${esc(i.date_from)} → ${esc(i.date_to)}</td>
+      <td style="text-align:right;font-weight:700">${money(+i.commission||0)}<div style="font-size:11px;color:var(--ink3);font-weight:400">${i.rate!=null?i.rate+'% of '+money(+i.payments_total||0):''}</div></td>
+      <td>${i.sent_at?'✓ '+fd(i.sent_at):`<button class="btn btn-ghost btn-sm" onclick="storesInvSet(${i.id},'sent')">Mark sent</button>`}</td>
+      <td>${i.paid_at?'✓ '+money(+i.paid_amount||0)+' · '+fd(i.paid_at):`<button class="btn btn-ghost btn-sm" onclick="storesInvSet(${i.id},'paid')">Record payment</button>`}</td>
+      <td style="white-space:nowrap"><button class="btn btn-ghost btn-sm" onclick="storesPrintInvoice(${i.id})">🖨 Print / PDF</button>
+        <button class="btn btn-ghost btn-sm" title="Delete" onclick="storesInvDelete(${i.id})">🗑️</button></td></tr>`).join('')}
+    </tbody></table></div></div>`).join('')+
+    `<div style="font-size:12px;color:var(--ink3)">"Mark sent" is the record that a report for those dates went to the store. Print / PDF gives a page you can send to the secretary or enter in QuickBooks.</div>`;
+}
+async function storesInvSet(id, what){
+  const i=(storeInvoices||[]).find(x=>x.id===id); if(!i) return;
+  let body;
+  if(what==='sent') body={sent_at:new Date().toISOString()};
+  else {
+    const v=prompt('Amount paid for '+(i.number||'this invoice')+'?', (+i.commission||0).toFixed(2)); if(v===null) return;
+    const n=storeCash(v); if(!(n>0)){ toast('Enter the amount'); return; }
+    const d=prompt('Date paid? (yyyy-mm-dd)', kpiDayIso(new Date())); if(d===null) return;
+    body={paid_amount:n, paid_at:new Date((/^\d{4}-\d{2}-\d{2}$/.test(d.trim())?d.trim():kpiDayIso(new Date()))+'T12:00:00').toISOString()};
+  }
+  const r=await sb('store_invoices?id=eq.'+id,{method:'PATCH',headers:{'Prefer':'return=minimal'},body:JSON.stringify(body)});
+  if(!r.ok){ toast('Could not save'); return; }
+  await loadStores(true); storesDraw();
+}
+async function storesInvDelete(id){
+  const i=(storeInvoices||[]).find(x=>x.id===id); if(!i) return;
+  if(!confirm('Delete '+(i.number||'this invoice')+'?')) return;
+  const r=await sb('store_invoices?id=eq.'+id,{method:'DELETE'});
+  if(r.ok){ await loadStores(true); storesDraw(); } else toast('Could not delete');
+}
+function storesPrintInvoice(id){
+  const i=(storeInvoices||[]).find(x=>x.id===id); if(!i) return;
+  const s=storeById(i.store_id)||{name:''};
+  const lines=Array.isArray(i.lines)?i.lines:[];
+  const w=window.open('','_blank'); if(!w){ toast('Allow pop-ups to print'); return; }
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(i.number||'Commission')}</title>
+    <style>body{font-family:Arial,sans-serif;color:#222;margin:40px;font-size:13px}h1{font-size:22px;margin:0}table{width:100%;border-collapse:collapse;margin-top:18px}
+    th,td{padding:6px 8px;border-bottom:1px solid #ddd;text-align:left}th{font-size:11px;text-transform:uppercase;color:#666}.r{text-align:right}.tot td{font-weight:bold;border-top:2px solid #222;border-bottom:none}</style></head><body>
+    <div style="display:flex;justify-content:space-between"><div><h1>Commission statement</h1><div style="color:#666">Glint Lacquer</div></div>
+      <div style="text-align:right"><div><strong>${esc(i.number||'')}</strong></div><div>${new Date(i.created_at||Date.now()).toLocaleDateString()}</div></div></div>
+    <div style="margin-top:20px"><strong>To:</strong> ${esc(s.name)}<br><strong>Payments received:</strong> ${esc(i.date_from)} to ${esc(i.date_to)}<br><strong>Rate:</strong> ${i.rate!=null?esc(String(i.rate))+'%':''}</div>
+    <table><thead><tr><th>Date paid</th><th>Ticket</th><th>Customer</th><th class="r">Amount counted</th></tr></thead><tbody>
+    ${lines.map(l=>`<tr><td>${esc(l.date||'')}</td><td>${esc(l.oid||'')}</td><td>${esc(l.customer||'')}</td><td class="r">$${(+l.counted||0).toFixed(2)}</td></tr>`).join('')}
+    <tr class="tot"><td colspan="3">Total payments counted</td><td class="r">$${(+i.payments_total||0).toFixed(2)}</td></tr>
+    <tr class="tot"><td colspan="3">Commission (${i.rate!=null?esc(String(i.rate))+'%':''})</td><td class="r">$${(+i.commission||0).toFixed(2)}</td></tr></tbody></table>
+    <script>setTimeout(function(){window.print()},300)<\/script></body></html>`);
+  w.document.close();
+}
+
+// ----- Leads -----
+function storeLeadMatches(l){
+  // A lead with a phone number → tickets for that phone made from a few days before the lead on
+  const ph=storePhone(l.phone); if(!ph||l.order_id||l.status==='lost') return [];
+  const from=l.lead_date?storeDayStart(String(l.lead_date).slice(0,10)).getTime()-3*86400000:0;
+  return (allTickets||[]).filter(t=>{ const c=t.summary&&t.summary.customer||{}; if(storePhone(c.mobile||c.phone)!==ph) return false;
+    const d=kpiDate(t.summary.created_date); return !d || d.getTime()>=from; })
+    .filter(t=>!storeTagOf(getOrderId(t))).slice(0,3);
+}
+function storeNameSuggestions(){
+  // Customers whose name carries a store's name (e.g. "Yumi Wertzberger Heritage"), not tagged yet
+  const stores=(storeRefs||[]).filter(s=>s.active!==false);
+  const cut=Date.now()-150*86400000, out=[];
+  (allTickets||[]).forEach(t=>{
+    const oid=getOrderId(t); if(!oid||storeTagOf(oid)||refDismissed[oid]) return;
+    const d=kpiDate(t.summary&&t.summary.created_date); if(d&&d.getTime()<cut) return;
+    const name=String(getCustomerName(t)||'');
+    const st=stores.find(s=>{ const words=String(s.name).split(/\s+/).filter(w=>w.length>=5); const full=new RegExp('\\b'+String(s.name).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\b','i');
+      return full.test(name) || (words.length===1 && new RegExp('\\b'+words[0]+'\\b','i').test(name)); });
+    if(st && !(t.devices||[]).every(dv=>/estimate/i.test(dv.status&&dv.status.name||''))) out.push({oid, name, store:st, date:d});
+  });
+  return out.sort((a,b)=>(b.date||0)-(a.date||0));
+}
+function storesLeadsHtml(){
+  const F=storesLeadF, q=F.q.trim().toLowerCase();
+  let list=(storeLeads||[]).slice();
+  if(F.store!=='all') list=list.filter(l=>String(l.store_id)===F.store);
+  if(F.status!=='all') list=list.filter(l=>(l.order_id?'ordered':(l.status||'open'))===F.status);
+  if(q) list=list.filter(l=>[l.customer,l.phone,l.order_id,l.note].some(v=>String(v||'').toLowerCase().includes(q)));
+  const sugg=storeNameSuggestions();
+  // monthly report: last 6 months × store
+  const months=[]; for(let i=0;i<6;i++){ const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-i); months.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')); }
+  const stores=(storeRefs||[]);
+  const cell=(m,sid)=>{ const L=(storeLeads||[]).filter(l=>String(l.store_id)===String(sid)&&String(l.lead_date||'').slice(0,7)===m);
+    const o=L.filter(l=>l.order_id).length, lost=L.filter(l=>!l.order_id&&l.status==='lost').length;
+    return L.length?`<strong>${L.length}</strong> <span style="color:var(--green)">· ${o} ordered</span>${L.length-o-lost?` <span style="color:var(--ink3)">· ${L.length-o-lost} open</span>`:''}${lost?` <span style="color:var(--red)">· ${lost} lost</span>`:''}`:'<span style="color:var(--ink3)">—</span>'; };
+  const stOpt=v=>'<option value="all">All stores</option>'+stores.map(s=>`<option value="${s.id}"${v===String(s.id)?' selected':''}>${esc(s.name)}</option>`).join('');
+  return (sugg.length?`<div class="card" style="border-left:4px solid var(--gold)"><div class="card-label">Found in customer names (${sugg.length}) ${tipHtml('Tickets whose customer name includes a store name — e.g. “Yumi Wertzberger Heritage”. Tag them, or dismiss if it isn\'t a referral.')}</div>
+      ${sugg.slice(0,25).map(x=>`<div style="display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid var(--border);font-size:13px;align-items:center">
+        <div><span class="clickable" style="font-weight:700" onclick="navigate('${h('order',x.oid).replace(/'/g,"\\'")}')">${esc(x.oid)}</span> · ${esc(x.name)} <span style="font-size:11.5px;color:var(--ink3)">${x.date?x.date.toLocaleDateString([], {month:'short',day:'numeric'}):''}</span></div>
+        <div style="white-space:nowrap"><button class="btn btn-gold btn-sm" onclick="refSet('${jsstr(x.oid)}','${x.store.id}')">Tag ${esc(x.store.name)}</button>
+          <button class="btn btn-ghost btn-sm" onclick="refDismissed['${jsstr(x.oid)}']=1;try{localStorage.setItem('glint_ref_dismissed',JSON.stringify(refDismissed))}catch(e){};storesDraw()">Not a referral</button></div></div>`).join('')}</div>`:'')+
+    `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+      <div class="card-label" style="margin:0">Store leads</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <select onchange="storesLeadF.store=this.value;storesDraw()" style="width:auto;padding:6px 8px;font-size:12.5px">${stOpt(F.store)}</select>
+        <select onchange="storesLeadF.status=this.value;storesDraw()" style="width:auto;padding:6px 8px;font-size:12.5px">${[['all','Any status'],['open','Open'],['ordered','Became an order'],['lost','Didn\'t order']].map(([k,l])=>`<option value="${k}"${F.status===k?' selected':''}>${l}</option>`).join('')}</select>
+        <input id="sl-q" placeholder="Search" value="${esc(F.q)}" oninput="storesLeadF.q=this.value;storesDraw();const i=document.getElementById('sl-q');i.focus();i.setSelectionRange(i.value.length,i.value.length)" style="width:150px;padding:6px 8px;font-size:12.5px">
+        <button class="btn btn-gold btn-sm" onclick="storesLeadEdit()">+ Add store lead</button></div></div>
+      <div style="overflow-x:auto;margin-top:8px"><table style="font-size:13px"><thead><tr><th>Date</th><th>Store</th><th>Customer</th><th>Status</th><th></th></tr></thead><tbody>
+      ${list.slice(0,300).map(l=>{ const st=storeById(l.store_id)||{name:'?'}; const m=storeLeadMatches(l);
+        const status=l.order_id?`<span class="clickable" style="color:var(--green);font-weight:700" onclick="navigate('${h('order',l.order_id).replace(/'/g,"\\'")}')">✓ ${esc(l.order_id)}</span>${l.item_ids&&l.item_ids.length?` <span style="font-size:11px;color:var(--ink3)">(${l.item_ids.length} pcs)</span>`:''}`
+          : l.status==='lost'?'<span style="color:var(--red)">Didn\'t order</span>':'<span style="color:var(--ink3)">Open</span>';
+        return `<tr><td style="white-space:nowrap">${esc(String(l.lead_date||'').slice(0,10))}</td><td style="font-weight:600">${esc(st.name)}</td>
+          <td>${esc(l.customer||'')}${l.phone?`<div style="font-size:11px;color:var(--ink3)">${esc(leadFmtPhone(storePhone(l.phone)))}</div>`:''}${l.note?`<div style="font-size:11.5px;color:var(--ink2)">${esc(l.note)}</div>`:''}
+            ${m.map(t=>`<div style="font-size:12px;margin-top:3px">Looks like <strong>${esc(getOrderId(t))}</strong> (${esc(getCustomerName(t))}) <button class="btn btn-gold btn-sm" style="padding:2px 8px" onclick="storesLeadLink(${l.id},'${jsstr(getOrderId(t))}')">Yes, link</button></div>`).join('')}</td>
+          <td>${status}</td>
+          <td style="white-space:nowrap;text-align:right">${!l.order_id?`<button class="btn btn-ghost btn-sm" onclick="storesLeadLinkAsk(${l.id})">Link ticket</button>`:''}
+            ${!l.order_id&&l.status!=='lost'?`<button class="btn btn-ghost btn-sm" onclick="storesLeadStatus(${l.id},'lost')">Didn't order</button>`:''}
+            ${l.status==='lost'?`<button class="btn btn-ghost btn-sm" onclick="storesLeadStatus(${l.id},'open')">Reopen</button>`:''}
+            <button class="btn btn-ghost btn-sm" onclick="storesLeadEdit(${l.id})">Edit</button></td></tr>`; }).join('')||'<tr><td colspan="5" class="empty">No store leads yet</td></tr>'}
+      </tbody></table></div></div>
+    <div class="card"><div class="card-label">Monthly report — leads by store</div>
+      <div style="overflow-x:auto"><table style="font-size:12.5px"><thead><tr><th>Month</th>${stores.map(s=>`<th>${esc(s.name)}</th>`).join('')}</tr></thead><tbody>
+      ${months.map(m=>`<tr><td style="font-weight:600;white-space:nowrap">${new Date(m+'-15').toLocaleDateString([], {month:'long',year:'numeric'})}</td>${stores.map(s=>`<td>${cell(m,s.id)}</td>`).join('')}</tr>`).join('')}
+      </tbody></table></div>
+      <div style="font-size:12px;color:var(--ink3);margin-top:6px">Money brought in and commission for any month: 💲 Commission tab → pick that month.</div></div>`;
+}
+function storesLeadEdit(id){
+  const l=id?(storeLeads||[]).find(x=>x.id===id):null;
+  const stores=(storeRefs||[]).filter(s=>s.active!==false||(l&&s.id===l.store_id));
+  openModal(`<span class="modal-close" onclick="closeModal()">✕</span><h3 style="margin-bottom:12px">${l?'Edit store lead':'Add a store lead'}</h3>
+    <div class="field" style="margin-bottom:10px"><label>Store / salesman</label><select id="sl-store">${stores.map(s=>`<option value="${s.id}"${l&&l.store_id===s.id?' selected':''}>${esc(s.name)}</option>`).join('')}</select></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <div class="field" style="margin-bottom:10px;flex:2;min-width:180px"><label>Customer</label><input id="sl-cust" value="${esc(l?l.customer||'':'')}"></div>
+      <div class="field" style="margin-bottom:10px;flex:1;min-width:140px"><label>Phone</label><input id="sl-phone" value="${esc(l?l.phone||'':'')}" inputmode="tel"></div></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <div class="field" style="margin-bottom:10px;flex:1;min-width:140px"><label>Date the store sent it</label><input type="date" id="sl-date" value="${esc(l?String(l.lead_date||'').slice(0,10):kpiDayIso(new Date()))}"></div>
+      <div class="field" style="margin-bottom:10px;flex:1;min-width:140px"><label>Ticket, if it's already an order</label><input id="sl-oid" value="${esc(l?l.order_id||'':'')}" placeholder="e.g. 1625"></div></div>
+    <div class="field" style="margin-bottom:10px"><label>Note</label><input id="sl-note" value="${esc(l?l.note||'':'')}" placeholder="What they want, what the store said…"></div>
+    <div id="sl-err" style="color:var(--red);font-size:12.5px;min-height:16px"></div>
+    <div style="display:flex;gap:8px"><button class="btn btn-gold" style="flex:1" onclick="storesLeadSave(${l?l.id:'null'})">${l?'Save':'Add lead'}</button>
+      ${l?`<button class="btn btn-ghost" onclick="storesLeadDelete(${l.id})">🗑️ Delete</button>`:''}</div>`);
+}
+function storesOid(v){ const d=String(v||'').replace(/\D/g,''); return d?'T-'+d:''; }
+async function storesLeadSave(id){
+  const v=i=>(document.getElementById(i)||{}).value||'';
+  const err=document.getElementById('sl-err');
+  const oid=storesOid(v('sl-oid'));
+  if(!v('sl-cust').trim() && !v('sl-phone').trim() && !oid){ err.textContent='Enter the customer, a phone or a ticket'; return; }
+  const other=oid&&storeTagOf(oid); if(other && other.id!==id){ err.textContent=oid+' is already tagged to '+((storeById(other.store_id)||{}).name||'a store'); return; }
+  const row={store_id:+v('sl-store'), customer:v('sl-cust').trim()||null, phone:storePhone(v('sl-phone'))||v('sl-phone').trim()||null, lead_date:v('sl-date')||kpiDayIso(new Date()),
+    note:v('sl-note').trim()||null, order_id:oid||null, updated_at:new Date().toISOString()};
+  if(oid) row.status='ordered'; else if(!id) row.status='open';
+  if(!id) row.created_by=meName();
+  const r=id?await sb('store_leads?id=eq.'+id,{method:'PATCH',headers:{'Prefer':'return=minimal'},body:JSON.stringify(row)})
+            :await sb('store_leads',{method:'POST',headers:{'Prefer':'return=minimal'},body:JSON.stringify(row)});
+  if(!r.ok){ let why=''; try{ why=(await r.json()).message||''; }catch(e){} err.textContent='Could not save: '+(why||('HTTP '+r.status)); return; }
+  closeModal(); toast('✅ Saved'); await loadStores(true); storesDraw();
+}
+async function storesLeadDelete(id){
+  if(!confirm('Delete this lead?')) return;
+  const r=await sb('store_leads?id=eq.'+id,{method:'DELETE'}); if(r.ok){ closeModal(); await loadStores(true); storesDraw(); } else toast('Could not delete');
+}
+async function storesLeadLink(id, oid){
+  const other=storeTagOf(oid); if(other){ toast(oid+' is already tagged to '+((storeById(other.store_id)||{}).name||'a store')); return; }
+  const r=await sb('store_leads?id=eq.'+id,{method:'PATCH',headers:{'Prefer':'return=minimal'},body:JSON.stringify({order_id:oid,status:'ordered',updated_at:new Date().toISOString()})});
+  if(!r.ok){ toast('Could not save'); return; }
+  toast('✓ Linked to '+oid); await loadStores(true); storesDraw();
+}
+function storesLeadLinkAsk(id){ const v=prompt('Which ticket did this lead become? (e.g. 1625)'); if(!v) return; const oid=storesOid(v); if(oid) storesLeadLink(id, oid); }
+async function storesLeadStatus(id, st){
+  const r=await sb('store_leads?id=eq.'+id,{method:'PATCH',headers:{'Prefer':'return=minimal'},body:JSON.stringify({status:st,updated_at:new Date().toISOString()})});
+  if(r.ok){ await loadStores(true); storesDraw(); } else toast('Could not save');
+}
+
+// ----- Stores & rates -----
+function storesSetupHtml(){
+  return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><div class="card-label" style="margin:0">Stores & salesmen</div>
+      <button class="btn btn-gold btn-sm" onclick="storesRefEdit()">+ Add store / salesman</button></div>
+    <table style="font-size:13.5px"><thead><tr><th>Name</th><th>Commission</th><th>Tickets referred</th><th>Leads</th><th></th></tr></thead><tbody>
+    ${(storeRefs||[]).map(s=>{ const L=(storeLeads||[]).filter(l=>l.store_id===s.id);
+      return `<tr${s.active===false?' style="opacity:.5"':''}><td style="font-weight:700">${esc(s.name)}${s.active===false?' <span style="font-size:11px">(not active)</span>':''}</td>
+        <td>${s.rate!=null?`<strong>${s.rate}%</strong>`:'<span style="color:var(--red)">not set</span>'}</td>
+        <td>${L.filter(l=>l.order_id).length}</td><td>${L.length}</td>
+        <td style="text-align:right"><button class="btn btn-ghost btn-sm" onclick="storesRefEdit(${s.id})">Edit</button></td></tr>`; }).join('')}
+    </tbody></table>
+    <div style="font-size:12px;color:var(--ink3);margin-top:8px">Everyone sees the store names (to tag who referred a ticket). Only this admin login sees rates and money.</div></div>`;
+}
+function storesRefEdit(id){
+  const s=id?storeById(id):null;
+  openModal(`<span class="modal-close" onclick="closeModal()">✕</span><h3 style="margin-bottom:12px">${s?'Edit '+esc(s.name):'Add a store / salesman'}</h3>
+    <div class="field" style="margin-bottom:10px"><label>Name</label><input id="sr-name" value="${esc(s?s.name:'')}"></div>
+    <div class="field" style="margin-bottom:10px"><label>Commission %</label><input id="sr-rate" inputmode="decimal" value="${s&&s.rate!=null?s.rate:''}" placeholder="e.g. 10"></div>
+    ${s?`<label style="display:flex;gap:8px;align-items:center;margin-bottom:10px;font-size:13px"><input type="checkbox" id="sr-active" ${s.active!==false?'checked':''}> Active (shows in "Referred by")</label>`:''}
+    <div style="font-size:12px;color:var(--ink3);margin-bottom:10px">A new rate counts for every commission worked out from now on — invoices already made keep the rate they were made with.</div>
+    <div id="sr-err" style="color:var(--red);font-size:12.5px;min-height:16px"></div>
+    <button class="btn btn-gold btn-block" onclick="storesRefSave(${s?s.id:'null'})">Save</button>`);
+}
+async function storesRefSave(id){
+  const name=(document.getElementById('sr-name').value||'').trim(), rv=(document.getElementById('sr-rate').value||'').trim();
+  const err=document.getElementById('sr-err');
+  if(!name){ err.textContent='Enter the name'; return; }
+  const rate=rv===''?null:storeCash(rv); if(rate!=null&&(rate<0||rate>100)){ err.textContent='The rate is a percent between 0 and 100'; return; }
+  const row={name, rate}; const a=document.getElementById('sr-active'); if(a) row.active=a.checked;
+  const r=id?await sb('store_refs?id=eq.'+id,{method:'PATCH',headers:{'Prefer':'return=minimal'},body:JSON.stringify(row)})
+            :await sb('store_refs',{method:'POST',headers:{'Prefer':'return=minimal'},body:JSON.stringify(row)});
+  if(!r.ok){ let why=''; try{ why=(await r.json()).message||''; }catch(e){} err.textContent='Could not save: '+(/duplicate/i.test(why)?'that name is already there':why||('HTTP '+r.status)); return; }
+  closeModal(); toast('✅ Saved'); await loadStores(true); storesDraw();
+}
+
+// ---------- Weekly KPIs: sales and payments by store ----------
+function kpiByStoreHtml(key, which){
+  if(!storeRefs||!storeRefs.length) return '';
+  const d=kpiDetail[key]; if(!d) return '';
+  const tot={}; let none=0, unknown=0;
+  const add=(oid,amt)=>{ if(!oid){ unknown+=amt; return; } const n=storeNameOf(oid); if(n) tot[n]=(tot[n]||0)+amt; else none+=amt; };
+  if(which==='sales' && d.invoices) d.invoices.filter(r=>!r.skip).forEach(r=>add(r.ticket&&/^T-/i.test(r.ticket)?r.ticket:'', r.total));
+  else if(which==='pay' && d.payments){
+    (d.invoices||[]).forEach(r=>{ if(r.dbId) invTicket[r.dbId]=r.ticket||'-'; });
+    d.payments.filter(r=>!r.skip).forEach(r=>add(invOrderOf(r), r.amount));
+  } else return '';
+  const names=Object.keys(tot); if(!names.length) return '';
+  return `<div style="margin:10px 0;padding:10px 12px;background:var(--surface2);border-radius:10px;font-size:13px"><div style="font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--ink3);margin-bottom:4px">BY STORE</div>
+    ${names.sort((a,b)=>tot[b]-tot[a]).map(n=>`<div style="display:flex;justify-content:space-between"><span>${esc(n)}</span><strong>${money(tot[n])}</strong></div>`).join('')}
+    <div style="display:flex;justify-content:space-between;color:var(--ink3)"><span>Not from a store</span><span>${money(none)}</span></div>
+    ${unknown?`<div style="display:flex;justify-content:space-between;color:var(--ink3)"><span>Ticket not known yet${which==='pay'?' (paid on an older invoice)':''}</span><span>${money(unknown)}</span></div>`:''}</div>`;
+}
 
 // ========================================================================
 // LEADS — people who called, texted or got a quote and never ordered
@@ -9487,6 +10047,7 @@ async function renderShopView(){
     <div id="shop-body"><div class="card"><div class="empty">Loading tickets…</div></div></div>`;
   if(!allTickets || !allTickets.length){ try{ await ensureTicketsLoaded(); }catch(e){} }
   if(orderNotesOk===null) await loadOrderNotes();
+  loadStores();
   shopDraw();
   fillShopGroups();
   setTimeout(fillShopGroups,8000);     // again once the older tickets have arrived
@@ -9659,6 +10220,7 @@ function shopDetailHtml(r){
         <button class="btn btn-sm" onclick="navigate('${h('order',r.oid).replace(/'/g,"\\'")}')">Open full order</button>
         ${scanovMeta[r.oid]?`<span style="font-size:12px;color:var(--ink3);align-self:center">🚚 ${esc(scanovStatus[r.oid]||'')}</span>`:''}
       </div>
+      ${refBoxHtml(r.oid)}
     </div></div>`;
 }
 async function shopToggle(oid){
