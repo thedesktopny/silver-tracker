@@ -317,7 +317,7 @@ tr.clickable:hover td{background:var(--surface2)}
     <div class="sidebar-nav" id="sidebar-nav"></div>
     <div class="sidebar-foot">
       <div class="clk"><span class="live-dot"></span><span id="live-clock">--:--:--</span></div>
-      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-12-02-a</div>
+      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-12-09-a</div>
       <div id="me-label" style="font-size:11px;color:var(--sidebar-text);margin-top:8px;line-height:1.35"></div>
       <button class="logout-btn" onclick="doLogout()">Log Out</button>
     </div>
@@ -523,6 +523,7 @@ const NAV_ITEMS = [
   {route:'hold', label:'On Hold', icon:'⏸️'},
   {route:'leads', label:'Leads & Calls', icon:'🧲'},
   {route:'stores', label:'Stores', icon:'🏬'},
+  {route:'payments', label:'Card payments', icon:'💳'},
   {route:'inbox', label:'Inbox', icon:'📬', badge:'inbox-badge'},
   {route:'kpi', label:'Weekly KPIs', icon:'📊'},
   {route:'reports', label:'Reports', icon:'▤'},
@@ -571,6 +572,7 @@ function h(route,param){ return '#/'+route+(param!=null?'/'+encodeURIComponent(p
 // One or two plain sentences per page — shown as an ⓘ next to each page title and as
 // the hover text on the menu. Aron approves the wording; edit freely.
 const PAGE_TIPS={
+  payments:'Admin only. Charge a card through BlockChyp — on a terminal or with a payment link — and void or refund it.',
   stores:'Admin only. Stores and salesmen who send customers: their leads, commission on what those customers actually paid, and commission invoices.',
   live:'Who is working on what right now, and the shop\'s numbers for today.',
   orders:'Every ticket that still has pieces in the shop — one row per ticket. Tap a row to see its pieces; add a quick note anyone can read.',
@@ -1176,7 +1178,7 @@ function isOwner(){ return myLevel()==='owner'; }
 // bills repairs onto invoices sees them, without seeing KPIs or any other money.
 let _moneyScope=null;
 function canSeeMoney(){ return isOwner() || (_moneyScope==='repairs' && !!(me && me.repair_costs)); }
-const MANAGER_HIDDEN=['kpi','inventory','costs','ask','workers','settings','stores'];
+const MANAGER_HIDDEN=['kpi','inventory','costs','ask','workers','settings','stores','payments'];
 const STAFF_PAGES=['orders','order','item','pipeline','inbox','priority','hold','boxes','photofind'];
 function canOpen(route){
   const lv=myLevel();
@@ -1397,7 +1399,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-02-a';
+const APP_VERSION='2026-12-09-a';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -1455,6 +1457,7 @@ const ROUTE_RENDERERS={
   repairs: renderRepairsPage,
   leads: renderLeadsPage,
   stores: renderStoresPage,
+  payments: renderPaymentsPage,
   timeline: renderTimelinePage,
   production: renderProductionPage,
   costs: renderCostsPage,
@@ -8017,6 +8020,202 @@ async function expDelete(id){
   if(r.ok){ toast('Deleted'); await loadKpiExpenses(); drawKpi(); } else toast('Could not delete');
 }
 
+
+// ========================================================================
+// CARD PAYMENTS — BlockChyp (admin only)
+// ========================================================================
+// The card is never typed into this page: it's taken on a BlockChyp terminal (tap,
+// insert, or keyed in ON the terminal) or on BlockChyp's own payment-link page. The
+// server function checks the admin PIN itself before doing anything, and logs every
+// charge, link, void and refund in card_charges.
+let bcPin='', bcTerminals=null, bcLog=null, bcBusy='', bcResult=null, bcConn=null;
+let bcF={amount:'', desc:'', order:'', how:'terminal', terminal:'', manual:false, phone:'', email:'', name:'', send:true};
+try{ const t=localStorage.getItem('glint_bc_terminal'); if(t) bcF.terminal=t; }catch(e){}
+async function bcCall(op, params){
+  if(!bcPin){ const ok=await bcAskPin(); if(!ok) throw new Error('PIN needed'); }
+  const r=await edgeCall({action:'blockchyp', op, params:params||{}, who:meName(), pin:bcPin});
+  let j={}; try{ j=await r.json(); }catch(e){}
+  if(r.status===403){ bcPin=''; throw new Error('Wrong admin PIN'); }
+  if(!r.ok && j.error) throw new Error(j.error);
+  if(j.error && !j.data) throw new Error(j.error);
+  return j;
+}
+function bcAskPin(){
+  return new Promise(res=>{
+    const bg=document.createElement('div');
+    bg.style.cssText='position:fixed;inset:0;background:rgba(18,20,28,.7);z-index:10002;display:flex;align-items:center;justify-content:center;padding:16px';
+    bg.innerHTML='<div style="background:var(--surface);border-radius:16px;padding:22px;max-width:340px;width:100%">'+
+      '<div style="font-size:17px;font-weight:800;margin-bottom:4px">🔒 Admin PIN</div>'+
+      '<div style="font-size:12.5px;color:var(--ink3);margin-bottom:10px">Card payments need your PIN, checked by the server. It\'s kept only until you leave this page.</div>'+
+      '<input id="bc-pin" type="password" inputmode="numeric" autocomplete="off" style="width:100%;padding:10px;font-size:16px">'+
+      '<div style="display:flex;gap:8px;margin-top:12px"><button id="bc-pin-ok" class="btn btn-gold" style="flex:1">Continue</button><button id="bc-pin-no" class="btn btn-ghost">Cancel</button></div></div>';
+    document.body.appendChild(bg);
+    const i=bg.querySelector('#bc-pin'); setTimeout(()=>i.focus(),50);
+    const done=v=>{ bg.remove(); if(v){ bcPin=v; } res(!!v); };
+    bg.querySelector('#bc-pin-ok').onclick=()=>done(i.value.trim());
+    bg.querySelector('#bc-pin-no').onclick=()=>done('');
+    i.onkeydown=e=>{ if(e.key==='Enter') done(i.value.trim()); };
+  });
+}
+async function bcLoadLog(){
+  try{ bcLog=await sbList('card_charges?select=*&order=created_at.desc&limit=60',2); }
+  catch(e){ bcLog=false; }
+}
+async function renderPaymentsPage(){
+  if(!isOwner()){ document.getElementById('content').innerHTML='<div class="card"><div class="empty">Only the admin can open Card payments.</div></div>'; return; }
+  bcResult=null;
+  document.getElementById('content').innerHTML=`<div class="page-head"><div><div class="page-title">Card payments</div>
+    <div class="page-sub">Charge a card through BlockChyp — on a terminal, or by sending a payment link. Admin only.</div></div></div>
+    <div id="bc-body"><div class="card"><div class="empty">Loading…</div></div></div>`;
+  await bcLoadLog();
+  bcDraw();
+  if(bcConn===null) bcTest(true);
+}
+// leaving the page forgets the PIN
+window.addEventListener('hashchange',()=>{ if(currentRoute()!=='payments') bcPin=''; });
+async function bcTest(quiet){
+  bcConn={state:'checking'}; bcDraw();
+  try{
+    const h=await bcCall('heartbeat');
+    const ok=h.status===200 && h.data && h.data.success!==false;
+    let terms=[];
+    try{ const t=await bcCall('terminals'); terms=(t.data&&(t.data.results||t.data.terminals))||(Array.isArray(t.data)?t.data:[]); }catch(e){}
+    bcTerminals=terms;
+    if(!bcF.terminal && terms.length) bcF.terminal=terms[0].terminalName||'';
+    bcConn=ok?{state:'ok', at:new Date()}:{state:'bad', msg:(h.data&&(h.data.error||h.data.responseDescription))||('HTTP '+h.status+(h.raw?' — '+h.raw:''))};
+  }catch(e){ bcConn={state:'bad', msg:e.message||String(e)}; }
+  bcDraw();
+  if(!quiet) toast(bcConn.state==='ok'?'✅ Connected to BlockChyp':'❌ '+bcConn.msg);
+}
+function bcDraw(){
+  const el=document.getElementById('bc-body'); if(!el) return;
+  const c=bcConn||{};
+  const conn=c.state==='ok'?`<span style="color:var(--green);font-weight:700">● Connected</span> <span style="font-size:12px;color:var(--ink3)">checked ${c.at.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}</span>`
+    :c.state==='checking'?'<span style="color:var(--ink3)">Checking…</span>'
+    :c.state==='bad'?`<span style="color:var(--red);font-weight:700">● Not connected</span> <span style="font-size:12px;color:var(--red)">${esc(c.msg||'')}</span>`:'<span style="color:var(--ink3)">Not checked yet</span>';
+  const terms=bcTerminals||[];
+  const tOpt=terms.map(t=>`<option value="${esc(t.terminalName)}"${bcF.terminal===t.terminalName?' selected':''}>${esc(t.terminalName)}${t.online===false?' (offline)':''}${t.cloudBased===false?' (local only)':''}</option>`).join('');
+  const selT=terms.find(t=>t.terminalName===bcF.terminal);
+  const res=bcResult;
+  el.innerHTML=`
+    <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <div><div class="card-label" style="margin:0">BlockChyp connection</div><div style="margin-top:4px">${conn}</div>
+        ${terms.length?`<div style="font-size:12px;color:var(--ink3);margin-top:4px">Terminals: ${terms.map(t=>esc(t.terminalName)+(t.online===false?' (offline)':' ✓')).join(' · ')}</div>`:''}</div>
+      <button class="btn btn-ghost btn-sm" onclick="bcTest()">⟳ Test connection</button></div>
+      ${bcLog===false?'<div style="font-size:12.5px;color:var(--orange);margin-top:8px">Run <strong>add-card-payments.sql</strong> in Supabase once so charges are logged.</div>':''}
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+        <div class="card-label" style="margin:0">Charge a card</div>
+        <button class="btn btn-ghost btn-sm" onclick="bcF.amount='1.00';bcF.desc='Test charge';bcDraw()">Fill a $1 test</button></div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">
+        <div class="field" style="flex:1;min-width:120px;margin:0"><label>Amount $</label><input id="bc-amt" inputmode="decimal" value="${esc(bcF.amount)}" oninput="bcF.amount=this.value" placeholder="0.00" style="font-size:18px;font-weight:700"></div>
+        <div class="field" style="flex:2;min-width:180px;margin:0"><label>What for</label><input value="${esc(bcF.desc)}" oninput="bcF.desc=this.value" placeholder="e.g. Balance on lacquer job"></div>
+        <div class="field" style="flex:1;min-width:110px;margin:0"><label>Ticket # (optional)</label><input value="${esc(bcF.order)}" oninput="bcF.order=this.value" placeholder="1625"></div>
+      </div>
+      <div class="seg" style="margin:12px 0 8px"><button class="${bcF.how==='terminal'?'on':''}" onclick="bcF.how='terminal';bcDraw()">💳 On a terminal</button><button class="${bcF.how==='link'?'on':''}" onclick="bcF.how='link';bcDraw()">🔗 Send a payment link</button></div>
+      ${bcF.how==='terminal'?`
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+          <div class="field" style="min-width:200px;margin:0"><label>Terminal</label>${terms.length?`<select onchange="bcF.terminal=this.value;try{localStorage.setItem('glint_bc_terminal',this.value)}catch(e){};bcDraw()">${tOpt}</select>`:`<input value="${esc(bcF.terminal)}" oninput="bcF.terminal=this.value" placeholder="Terminal name">`}</div>
+          <label style="display:flex;gap:7px;align-items:center;font-size:13px;padding-bottom:8px"><input type="checkbox" ${bcF.manual?'checked':''} onchange="bcF.manual=this.checked"> Card not here — type the card number <strong>on the terminal</strong></label>
+        </div>
+        ${selT&&selT.cloudBased===false?'<div style="font-size:12px;color:var(--orange);margin-top:6px">⚠️ This terminal isn\'t set to cloud mode, so it may not answer from here. If the charge fails, turn on "Cloud Relay" for it in the BlockChyp dashboard.</div>':''}
+        <div style="font-size:12px;color:var(--ink3);margin-top:6px">The terminal asks for the card; this page waits up to 2 minutes for it.</div>`
+      :`
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <div class="field" style="flex:1;min-width:150px;margin:0"><label>Customer name</label><input value="${esc(bcF.name)}" oninput="bcF.name=this.value"></div>
+          <div class="field" style="flex:1;min-width:150px;margin:0"><label>Mobile (for a text)</label><input value="${esc(bcF.phone)}" oninput="bcF.phone=this.value" inputmode="tel"></div>
+          <div class="field" style="flex:1;min-width:180px;margin:0"><label>Email</label><input value="${esc(bcF.email)}" oninput="bcF.email=this.value" inputmode="email"></div>
+        </div>
+        <label style="display:flex;gap:7px;align-items:center;font-size:13px;margin-top:8px"><input type="checkbox" ${bcF.send?'checked':''} onchange="bcF.send=this.checked"> BlockChyp sends the link to the customer (text / email). Untick to just get the link and send it yourself.</label>`}
+      <div id="bc-err" style="color:var(--red);font-size:12.5px;min-height:16px;margin-top:8px"></div>
+      <button class="btn btn-gold" ${bcBusy?'disabled':''} onclick="bcCharge()">${bcBusy?esc(bcBusy):(bcF.how==='terminal'?'Charge card':'Create payment link')}</button>
+    </div>
+    ${res?bcResultHtml(res):''}
+    ${bcLogHtml()}`;
+}
+function bcResultHtml(r){
+  const d=r.data||{};
+  if(r.kind==='link') return `<div class="card" style="border-left:4px solid ${d.success?'var(--green)':'var(--red)'}">
+    ${d.success?`<div style="font-size:16px;font-weight:800;color:var(--green)">🔗 Payment link created — ${money(+r.amount)}</div>
+      <div style="margin-top:6px;font-size:13px;word-break:break-all"><a href="${esc(d.url||'')}" target="_blank">${esc(d.url||'')}</a></div>
+      <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" onclick="navigator.clipboard&&navigator.clipboard.writeText('${jsstr(d.url||'')}');toast('Copied')">📋 Copy link</button>
+        <button class="btn btn-ghost btn-sm" onclick="bcLinkStatus('${jsstr(d.linkCode||'')}')">Has it been paid?</button></div>`
+    :`<div style="font-weight:800;color:var(--red)">Couldn't make the link</div><div style="font-size:13px">${esc(d.error||d.responseDescription||r.raw||'')}</div>`}</div>`;
+  return `<div class="card" style="border-left:4px solid ${d.approved?'var(--green)':'var(--red)'}">
+    <div style="font-size:18px;font-weight:800;color:${d.approved?'var(--green)':'var(--red)'}">${d.approved?'✅ Approved':'❌ Not approved'} — ${money(+(d.authorizedAmount||r.amount||0))}</div>
+    <div style="font-size:13px;margin-top:4px">${[d.paymentType, d.maskedPan, d.entryMethod?'('+d.entryMethod+')':'', d.authCode?'auth '+d.authCode:''].filter(Boolean).map(esc).join(' ')}</div>
+    <div style="font-size:12.5px;color:var(--ink3);margin-top:2px">${esc(d.responseDescription||d.error||r.raw||'')}${d.transactionId?' · transaction '+esc(d.transactionId):''}</div>
+    ${d.approved&&d.transactionId?`<div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-ghost btn-sm" onclick="bcVoid('${jsstr(d.transactionId)}')">↩ Void (cancel it — same day)</button>
+      <button class="btn btn-ghost btn-sm" onclick="bcRefund('${jsstr(d.transactionId)}',${+(d.authorizedAmount||r.amount||0)})">Refund…</button></div>`:''}</div>`;
+}
+async function bcCharge(){
+  const err=document.getElementById('bc-err'); err.textContent='';
+  const amt=parseFloat(String(bcF.amount).replace(/[^0-9.]/g,''));
+  if(!(amt>0)){ err.textContent='Enter the amount'; return; }
+  const order=String(bcF.order||'').replace(/\D/g,'')?'T-'+String(bcF.order).replace(/\D/g,''):'';
+  if(bcF.how==='terminal'){
+    if(!bcF.terminal){ err.textContent='Choose the terminal'; return; }
+    if(!confirm('Charge '+money(amt)+' on terminal "'+bcF.terminal+'"?'+(bcF.manual?'\n\nYou\'ll type the card number on the terminal.':''))) return;
+    bcBusy='Waiting for the card on the terminal…'; bcDraw();
+    try{
+      const j=await bcCall('charge',{terminalName:bcF.terminal, amount:amt.toFixed(2), description:bcF.desc||undefined, manualEntry:bcF.manual||undefined, orderRef:order||undefined, transactionRef:'glint-'+Date.now()});
+      bcResult={kind:'charge', amount:amt, data:j.data, raw:j.raw};
+    }catch(e){ bcResult={kind:'charge', amount:amt, data:{approved:false, error:e.message||String(e)}}; }
+  } else {
+    if(bcF.send && !bcF.phone && !bcF.email){ err.textContent='Enter a mobile or email to send it to — or untick "BlockChyp sends the link"'; return; }
+    if(!confirm('Create a payment link for '+money(amt)+'?'+(bcF.send?'\n\nBlockChyp will send it to the customer.':''))) return;
+    bcBusy='Making the link…'; bcDraw();
+    const nm=String(bcF.name||'').trim().split(/\s+/);
+    try{
+      const j=await bcCall('send-payment-link',{amount:amt.toFixed(2), description:bcF.desc||'Glint Lacquer', subject:'Glint Lacquer payment', autoSend:!!bcF.send, orderRef:order||undefined, transactionRef:'glint-'+Date.now(), cashier:meName(),
+        customer:{firstName:nm[0]||'', lastName:nm.slice(1).join(' '), emailAddress:bcF.email||'', smsNumber:String(bcF.phone||'').replace(/\D/g,'')}});
+      bcResult={kind:'link', amount:amt, data:j.data, raw:j.raw};
+    }catch(e){ bcResult={kind:'link', amount:amt, data:{success:false, error:e.message||String(e)}}; }
+  }
+  bcBusy=''; await bcLoadLog(); bcDraw();
+}
+async function bcVoid(txId){
+  if(!confirm('Void this charge? It is cancelled and never reaches the customer\'s statement. (Only works the same day, before the batch closes.)')) return;
+  try{ const j=await bcCall('void',{transactionId:txId}); const d=j.data||{};
+    toast(d.success||d.approved?'✅ Voided':'❌ '+(d.responseDescription||d.error||'Could not void — use Refund instead')); }
+  catch(e){ toast('❌ '+e.message); }
+  await bcLoadLog(); bcDraw();
+}
+async function bcRefund(txId, max){
+  const v=prompt('Refund how much? (up to '+money(max)+')', (+max).toFixed(2)); if(v===null) return;
+  const a=parseFloat(String(v).replace(/[^0-9.]/g,'')); if(!(a>0) || a>max+0.001){ toast('Enter an amount up to '+money(max)); return; }
+  if(!confirm('Refund '+money(a)+' to the card?')) return;
+  try{ const j=await bcCall('refund',{transactionId:txId, amount:a.toFixed(2)}); const d=j.data||{};
+    toast(d.approved||d.success?'✅ Refunded '+money(a):'❌ '+(d.responseDescription||d.error||'Refund failed')); }
+  catch(e){ toast('❌ '+e.message); }
+  await bcLoadLog(); bcDraw();
+}
+async function bcLinkStatus(code){
+  if(!code) return;
+  try{ const j=await bcCall('payment-link-status',{linkCode:code}); const d=j.data||{};
+    const paid=(d.transactions||[]).some(t=>t.approved) || /paid|complete/i.test(String(d.status||''));
+    toast(paid?'✅ Paid':'⏳ Not paid yet'+(d.status?' ('+d.status+')':'')); }
+  catch(e){ toast('❌ '+e.message); }
+}
+function bcLogHtml(){
+  if(!Array.isArray(bcLog)||!bcLog.length) return '';
+  const fd=v=>new Date(v).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+  return `<div class="card"><div class="card-label">Recent card activity</div><div style="overflow-x:auto"><table style="font-size:13px">
+    <thead><tr><th>When</th><th>What</th><th style="text-align:right">Amount</th><th>Card / link</th><th>Result</th><th>By</th><th></th></tr></thead><tbody>
+    ${bcLog.map(x=>{
+      const what={charge:'💳 Charge'+(x.terminal?' · '+x.terminal:''), link:'🔗 Payment link', void:'↩ Void', refund:'↩ Refund'}[x.kind]||x.kind;
+      const ok=x.approved;
+      return `<tr><td style="white-space:nowrap">${fd(x.created_at)}</td>
+        <td>${esc(what)}${x.order_ref?` <span class="clickable" onclick="navigate('${h('order',x.order_ref).replace(/'/g,"\\'")}')">${esc(x.order_ref)}</span>`:''}${x.description?`<div style="font-size:11.5px;color:var(--ink3)">${esc(x.description)}</div>`:''}</td>
+        <td style="text-align:right;font-weight:700">${x.amount!=null?money(+x.amount):''}${+x.refunded?`<div style="font-size:11px;color:var(--orange)">refunded ${money(+x.refunded)}</div>`:''}</td>
+        <td style="font-size:12.5px">${x.kind==='link'&&x.link_url?`<a href="${esc(x.link_url)}" target="_blank">open link</a>`:esc(x.card||'')}</td>
+        <td>${x.voided?'<span style="color:var(--ink3)">Voided</span>':ok?'<span style="color:var(--green);font-weight:700">✓ '+(x.kind==='link'?'Sent':'OK')+'</span>':`<span style="color:var(--red)">✗ ${esc(x.message||'Declined')}</span>`}</td>
+        <td>${esc(x.by_name||'')}</td>
+        <td style="white-space:nowrap">${x.kind==='charge'&&ok&&!x.voided&&x.transaction_id?`<button class="btn btn-ghost btn-sm" onclick="bcVoid('${jsstr(x.transaction_id)}')">Void</button><button class="btn btn-ghost btn-sm" onclick="bcRefund('${jsstr(x.transaction_id)}',${Math.max(0,(+x.amount||0)-(+x.refunded||0))})">Refund</button>`:''}
+          ${x.kind==='link'&&x.link_code?`<button class="btn btn-ghost btn-sm" onclick="bcLinkStatus('${jsstr(x.link_code)}')">Paid?</button>`:''}</td></tr>`; }).join('')}
+    </tbody></table></div></div>`;
+}
 
 // ========================================================================
 // STORES — store/salesman referrals, store leads, commissions (section 14)
