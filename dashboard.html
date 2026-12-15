@@ -317,7 +317,7 @@ tr.clickable:hover td{background:var(--surface2)}
     <div class="sidebar-nav" id="sidebar-nav"></div>
     <div class="sidebar-foot">
       <div class="clk"><span class="live-dot"></span><span id="live-clock">--:--:--</span></div>
-      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-12-09-a</div>
+      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-12-15-b</div>
       <div id="me-label" style="font-size:11px;color:var(--sidebar-text);margin-top:8px;line-height:1.35"></div>
       <button class="logout-btn" onclick="doLogout()">Log Out</button>
     </div>
@@ -524,6 +524,7 @@ const NAV_ITEMS = [
   {route:'leads', label:'Leads & Calls', icon:'🧲'},
   {route:'stores', label:'Stores', icon:'🏬'},
   {route:'payments', label:'Card payments', icon:'💳'},
+  {route:'roadmap', label:'Roadmap', icon:'🗺️'},
   {route:'inbox', label:'Inbox', icon:'📬', badge:'inbox-badge'},
   {route:'kpi', label:'Weekly KPIs', icon:'📊'},
   {route:'reports', label:'Reports', icon:'▤'},
@@ -572,6 +573,7 @@ function h(route,param){ return '#/'+route+(param!=null?'/'+encodeURIComponent(p
 // One or two plain sentences per page — shown as an ⓘ next to each page title and as
 // the hover text on the menu. Aron approves the wording; edit freely.
 const PAGE_TIPS={
+  roadmap:'Admin only. The plan for leaving RepairDesk — every step, who does it, how we test it, and where it stands.',
   payments:'Admin only. Charge a card through BlockChyp — on a terminal or with a payment link — and void or refund it.',
   stores:'Admin only. Stores and salesmen who send customers: their leads, commission on what those customers actually paid, and commission invoices.',
   live:'Who is working on what right now, and the shop\'s numbers for today.',
@@ -1178,7 +1180,7 @@ function isOwner(){ return myLevel()==='owner'; }
 // bills repairs onto invoices sees them, without seeing KPIs or any other money.
 let _moneyScope=null;
 function canSeeMoney(){ return isOwner() || (_moneyScope==='repairs' && !!(me && me.repair_costs)); }
-const MANAGER_HIDDEN=['kpi','inventory','costs','ask','workers','settings','stores','payments'];
+const MANAGER_HIDDEN=['kpi','inventory','costs','ask','workers','settings','stores','payments','roadmap'];
 const STAFF_PAGES=['orders','order','item','pipeline','inbox','priority','hold','boxes','photofind'];
 function canOpen(route){
   const lv=myLevel();
@@ -1399,7 +1401,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-09-a';
+const APP_VERSION='2026-12-15-b';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -1458,6 +1460,7 @@ const ROUTE_RENDERERS={
   leads: renderLeadsPage,
   stores: renderStoresPage,
   payments: renderPaymentsPage,
+  roadmap: renderRoadmapPage,
   timeline: renderTimelinePage,
   production: renderProductionPage,
   costs: renderCostsPage,
@@ -8020,6 +8023,125 @@ async function expDelete(id){
   if(r.ok){ toast('Deleted'); await loadKpiExpenses(); drawKpi(); } else toast('Could not delete');
 }
 
+
+// ========================================================================
+// ROADMAP — leaving RepairDesk, step by step (admin only)
+// ========================================================================
+// A live list: every step has who does it, how we test it, notes, and a status.
+// Each change is saved straight away, with who changed it and when.
+const RM_PHASES=['Safety first — questions & backup','Customers and tickets in the Control Room','Money — estimates, invoices, payments, QuickBooks','Phones, texts and customer messages','Partners — courier, stores, tracking','Switch over and cancel RepairDesk'];
+const RM_STATUS=[['todo','To do','var(--ink3)'],['doing','Working on it','var(--blue)'],['testing','Testing','var(--orange)'],['done','Done','var(--green)'],['blocked','Waiting / blocked','var(--red)']];
+let rmItems=null, rmOpen=new Set(), rmOwner='all', rmHideDone=false;
+try{ rmHideDone=localStorage.getItem('glint_rm_hidedone')==='1'; }catch(e){}
+// The starting plan — written into the table the first time the page opens (empty table)
+const RM_SEED=[{"phase": 0, "sort": 1, "title": "List everything we still do in RepairDesk", "detail": "Go through a normal week and note every screen you open in RepairDesk and why — anything missing from this roadmap gets added here.", "test": "Nothing on the list is missing from the roadmap", "owner": "David", "status": "todo"}, {"phase": 0, "sort": 2, "title": "Full backup of RepairDesk into our database", "detail": "Customers, tickets, pieces, prices, statuses, estimates, invoices, payments, notes, call logs and texts copied into Supabase, so the history stays ours and searchable.", "test": "Counts match RepairDesk (customers, tickets, invoices, payments); 10 random tickets checked by hand", "owner": "Claude", "status": "todo"}, {"phase": 0, "sort": 3, "title": "BlockChyp: does the merchant account stay ours?", "detail": "Ask BlockChyp: our account came through \"RepairDesk Payments\". If we cancel RepairDesk, do the merchant account, terminals and deposits stay ours, with the same rates?", "test": "Written answer from BlockChyp", "owner": "David", "status": "todo"}, {"phase": 0, "sort": 4, "title": "Card payments: $1 test", "detail": "Card payments page: run add-card-payments.sql, deploy the server function, charge $1 on a terminal, then Void it.", "test": "Approved → Voided, both show in Recent card activity", "owner": "David", "status": "testing"}, {"phase": 0, "sort": 5, "title": "Scanovator: how are runs created today?", "detail": "Ask Scanovator: are our pickups/deliveries created from RepairDesk? Can they take them from us instead (API or form)?", "test": "Written answer from Scanovator", "owner": "David", "status": "todo"}, {"phase": 0, "sort": 6, "title": "Phone numbers: can we take them with us?", "detail": "Ask RepairDesk: can we port our phone numbers out of RepairDesk Connect (3CX), and export call recordings and text history?", "test": "Written answer from RepairDesk", "owner": "David", "status": "todo"}, {"phase": 1, "sort": 1, "title": "Customers", "detail": "Customer list and customer page in the Control Room: name, phones, email, address, group, organization / store, notes, history. Filled from the backup.", "test": "Search finds any customer; their old tickets and payments show", "owner": "Claude", "status": "todo"}, {"phase": 1, "sort": 2, "title": "Services & price list", "detail": "Our own list of services and prices (cleaning, polish, antique, lacquer, repairs, gold plating, acrylic…) taken from what RepairDesk uses today.", "test": "Every service on recent tickets exists in our list", "owner": "Claude", "status": "todo"}, {"phase": 1, "sort": 3, "title": "New ticket screen", "detail": "Create a ticket in the Control Room: customer, pieces, services and prices per piece, notes, due date, source, referred by. Gets the next T-number.", "test": "5 real tickets made here match what was made in RepairDesk", "owner": "Claude", "status": "todo"}, {"phase": 1, "sort": 4, "title": "Ticket statuses on our side", "detail": "Our own statuses (New, Pickup scheduled, In the shop, at repair, Ready, Delivered…) driven by the pipeline and the courier — no RepairDesk status needed.", "test": "A ticket moves through every status without touching RepairDesk", "owner": "Claude", "status": "todo"}, {"phase": 1, "sort": 5, "title": "Labels and scanning from our tickets", "detail": "Label printing, item numbers and the scanner read our tickets instead of RepairDesk.", "test": "Print and scan a full ticket with RepairDesk switched off for it", "owner": "Claude", "status": "todo"}, {"phase": 1, "sort": 6, "title": "Edit a ticket", "detail": "Add/remove pieces, change prices (with the price-change log), split pieces, cancel.", "test": "Price change log and pipeline stay correct after edits", "owner": "Claude", "status": "todo"}, {"phase": 2, "sort": 1, "title": "Estimates", "detail": "Make an estimate, send it to the customer by text/email, customer approves, it becomes the order.", "test": "Customer approves on their phone; ticket appears", "owner": "Claude", "status": "todo"}, {"phase": 2, "sort": 2, "title": "Invoices, deposits and balances", "detail": "Our own invoices: deposit, balance due, paid in full — the Balance due column comes from here.", "test": "Balances match RepairDesk for a week of tickets", "owner": "Claude", "status": "todo"}, {"phase": 2, "sort": 3, "title": "Taking payments", "detail": "Card on the terminal or by payment link (BlockChyp) straight onto the invoice; cash, check and Zelle recorded by hand.", "test": "A card payment marks the invoice paid by itself", "owner": "Claude", "status": "todo"}, {"phase": 2, "sort": 4, "title": "Receipts", "detail": "Receipt by text/email after each payment.", "test": "Customer receives the receipt", "owner": "Claude", "status": "todo"}, {"phase": 2, "sort": 5, "title": "Refunds", "detail": "Refund part or all of a payment, linked to the invoice.", "test": "Refund shows on the invoice and in BlockChyp", "owner": "Claude", "status": "todo"}, {"phase": 2, "sort": 6, "title": "Sales tax", "detail": "Tax rate(s) and tax-exempt customers, the same way RepairDesk does it today.", "test": "Tax on 10 invoices matches RepairDesk", "owner": "Claude", "status": "todo"}, {"phase": 2, "sort": 7, "title": "Weekly KPIs from our own data", "detail": "Sales, payments and tax from our invoices; card fees from BlockChyp batches — no RepairDesk reports, no Batch Report upload.", "test": "A full week matches the old numbers", "owner": "Claude", "status": "todo"}, {"phase": 2, "sort": 8, "title": "QuickBooks", "detail": "Each invoice and payment goes to QuickBooks into the right income account per service (gold plating, acrylic, repairs, silver…).", "test": "A week in QuickBooks matches the Control Room", "owner": "Claude", "status": "todo"}, {"phase": 2, "sort": 9, "title": "Income accounts per service", "detail": "Which QuickBooks income account each service belongs to.", "test": "List received", "owner": "Aron", "status": "todo"}, {"phase": 3, "sort": 1, "title": "Our own phone system", "detail": "Choose the new phone system (own 3CX or another), set up extensions and the menu, port the numbers.", "test": "Calls ring at the shop on the new system", "owner": "David", "status": "todo"}, {"phase": 3, "sort": 2, "title": "Calls into Leads & Calls", "detail": "Call history, recordings and AI summaries from the new phone system.", "test": "Today's calls show with recordings", "owner": "Claude", "status": "todo"}, {"phase": 3, "sort": 3, "title": "Texting and WhatsApp", "detail": "Our own texting number and WhatsApp Business API, with a shared inbox in the Control Room.", "test": "Send and receive a text and a WhatsApp from the Control Room", "owner": "Claude", "status": "todo"}, {"phase": 3, "sort": 4, "title": "Customer messages", "detail": "Automatic messages: estimate ready, pickup scheduled, ready, out for delivery, delivered, review request.", "test": "Each message reaches a test customer", "owner": "Claude", "status": "todo"}, {"phase": 3, "sort": 5, "title": "Leads", "detail": "New-customer leads and appointments kept in the Control Room (today partly in RepairDesk).", "test": "A new caller becomes a lead, then a ticket", "owner": "Claude", "status": "todo"}, {"phase": 4, "sort": 1, "title": "Scanovator from the Control Room", "detail": "Create pickup and delivery runs from our tickets (depends on Scanovator's answer).", "test": "A pickup made here shows in Scanovator", "owner": "Claude", "status": "todo"}, {"phase": 4, "sort": 2, "title": "Store commission rates", "detail": "Enter each store's % on Stores → Stores & rates.", "test": "Commission tab shows amounts for every store", "owner": "Aron", "status": "todo"}, {"phase": 4, "sort": 3, "title": "Instinct AI store leads", "detail": "Store leads come in automatically if Instinct AI allows it; otherwise the \"+ Add store lead\" button.", "test": "A store lead appears by itself", "owner": "David", "status": "todo"}, {"phase": 4, "sort": 4, "title": "Customer tracking link (optional)", "detail": "A link the customer can open to see where their pieces are.", "test": "Customer opens it and sees the status", "owner": "Claude", "status": "todo"}, {"phase": 5, "sort": 1, "title": "Run both systems side by side", "detail": "Two weeks: every ticket and payment in both. Compare totals daily.", "test": "Two weeks with no differences", "owner": "David", "status": "todo"}, {"phase": 5, "sort": 2, "title": "Last full backup", "detail": "Final copy of everything from RepairDesk, plus their own export files.", "test": "Backup counts match", "owner": "Claude", "status": "todo"}, {"phase": 5, "sort": 3, "title": "Switch the Control Room off RepairDesk", "detail": "Every page reads our own tables only; RepairDesk code removed.", "test": "A full day of work with RepairDesk logged out", "owner": "Claude", "status": "todo"}, {"phase": 5, "sort": 4, "title": "Cancel RepairDesk", "detail": "Only after phone numbers, payments and courier are confirmed moved.", "test": "Account closed, nothing broke", "owner": "David", "status": "todo"}];
+async function rmLoad(){
+  try{ rmItems=await sbList('roadmap?select=*&order=phase.asc,sort.asc,id.asc',2); }catch(e){ rmItems=false; return; }
+  if(Array.isArray(rmItems) && !rmItems.length){
+    const r=await sb('roadmap',{method:'POST',headers:{'Prefer':'return=minimal'},body:JSON.stringify(RM_SEED.map(x=>({...x, updated_by:meName()})))});
+    if(r.ok){ try{ rmItems=await sbList('roadmap?select=*&order=phase.asc,sort.asc,id.asc',2); }catch(e){} }
+  }
+}
+async function renderRoadmapPage(){
+  if(!isOwner()){ document.getElementById('content').innerHTML='<div class="card"><div class="empty">Only the admin can open the Roadmap.</div></div>'; return; }
+  document.getElementById('content').innerHTML=`<div class="page-head"><div><div class="page-title">Roadmap</div>
+    <div class="page-sub">Leaving RepairDesk — every step, who does it, and how we test it. Move each one along as it happens.</div></div></div>
+    <div id="rm-body"><div class="card"><div class="empty">Loading…</div></div></div>`;
+  await rmLoad(); rmDraw();
+}
+function rmStatus(k){ return RM_STATUS.find(s=>s[0]===k)||RM_STATUS[0]; }
+function rmDraw(){
+  const el=document.getElementById('rm-body'); if(!el) return;
+  if(rmItems===false){ el.innerHTML='<div class="card"><div class="empty">Run <strong>add-roadmap.sql</strong> in Supabase once, then reload.</div></div>'; return; }
+  const all=rmItems||[];
+  const done=all.filter(x=>x.status==='done').length;
+  const owners=[...new Set(all.map(x=>x.owner).filter(Boolean))].sort();
+  const pct=all.length?Math.round(done*100/all.length):0;
+  const next=all.filter(x=>x.status!=='done').slice(0,1)[0];
+  const waiting=all.filter(x=>x.status==='blocked');
+  el.innerHTML=`<div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div><div style="font-size:22px;font-weight:800">${pct}% done</div><div style="font-size:12.5px;color:var(--ink3)">${done} of ${all.length} steps${waiting.length?` · <span style="color:var(--red)">${waiting.length} waiting</span>`:''}</div></div>
+        <div style="flex:1;min-width:200px;max-width:480px;height:10px;background:var(--surface2);border-radius:6px;overflow:hidden"><div style="height:100%;width:${pct}%;background:var(--green)"></div></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <select onchange="rmOwner=this.value;rmDraw()" style="width:auto;padding:6px 9px;font-size:12.5px"><option value="all">Everyone</option>${owners.map(o=>`<option${rmOwner===o?' selected':''}>${esc(o)}</option>`).join('')}</select>
+          <label style="font-size:12.5px;display:flex;gap:5px;align-items:center"><input type="checkbox" ${rmHideDone?'checked':''} onchange="rmHideDone=this.checked;try{localStorage.setItem('glint_rm_hidedone',this.checked?'1':'0')}catch(e){};rmDraw()"> Hide done</label>
+        </div></div>
+      ${next?`<div style="font-size:13px;margin-top:10px">Next up: <strong>${esc(next.title)}</strong> <span style="color:var(--ink3)">— ${esc(next.owner||'')}</span></div>`:''}
+    </div>`+
+    RM_PHASES.map((ph,pi)=>{
+      let list=all.filter(x=>x.phase===pi);
+      const pDone=list.filter(x=>x.status==='done').length, pTot=list.length;
+      if(rmOwner!=='all') list=list.filter(x=>x.owner===rmOwner);
+      if(rmHideDone) list=list.filter(x=>x.status!=='done');
+      return `<div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+          <div class="card-label" style="margin:0">Phase ${pi} — ${esc(ph)}</div>
+          <div style="display:flex;gap:8px;align-items:center"><span style="font-size:12px;color:${pTot&&pDone===pTot?'var(--green)':'var(--ink3)'}">${pDone}/${pTot} done</span>
+            <button class="btn btn-ghost btn-sm" onclick="rmEdit(null,${pi})">+ Add step</button></div></div>
+        ${list.map(x=>rmRowHtml(x)).join('')||'<div style="font-size:12.5px;color:var(--ink3);padding:4px 0">Nothing to show</div>'}
+      </div>`; }).join('');
+}
+function rmRowHtml(x){
+  const [k,l,c]=rmStatus(x.status), open=rmOpen.has(x.id);
+  const when=v=>v?new Date(v).toLocaleDateString([], {month:'short',day:'numeric'}):'';
+  return `<div style="border-top:1px solid var(--border);padding:9px 0">
+    <div style="display:flex;gap:10px;align-items:center">
+      <select onchange="rmSet(${x.id},{status:this.value})" style="width:auto;padding:4px 7px;font-size:12px;font-weight:700;color:${c};border-color:${c}">${RM_STATUS.map(s=>`<option value="${s[0]}"${s[0]===k?' selected':''}>${s[1]}</option>`).join('')}</select>
+      <div class="clickable" style="flex:1;font-weight:600;${k==='done'?'text-decoration:line-through;color:var(--ink3)':''}" onclick="rmToggle(${x.id})">${open?'▾':'▸'} ${esc(x.title)}</div>
+      <span style="font-size:11.5px;color:var(--ink3);white-space:nowrap">${esc(x.owner||'')}${x.status==='done'&&x.done_at?' · '+when(x.done_at):''}</span>
+    </div>
+    ${open?`<div style="margin:8px 0 2px 4px;font-size:13px">
+      ${x.detail?`<div style="color:var(--ink2);margin-bottom:6px">${esc(x.detail)}</div>`:''}
+      ${x.test?`<div style="margin-bottom:6px"><span style="font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--ink3)">HOW WE TEST IT</span><div>✔︎ ${esc(x.test)}</div></div>`:''}
+      <div style="font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--ink3)">NOTES</div>
+      <textarea id="rm-n-${x.id}" rows="3" style="width:100%;font-size:13px;padding:7px" placeholder="What happened, answers received, test results…">${esc(x.notes||'')}</textarea>
+      <div style="display:flex;gap:8px;margin-top:6px;align-items:center;flex-wrap:wrap">
+        <button class="btn btn-gold btn-sm" onclick="rmSet(${x.id},{notes:document.getElementById('rm-n-${x.id}').value})">Save notes</button>
+        <button class="btn btn-ghost btn-sm" onclick="rmEdit(${x.id})">Edit step</button>
+        <span style="font-size:11.5px;color:var(--ink3)">${x.updated_by?'Last change: '+esc(x.updated_by)+' · '+when(x.updated_at):''}</span></div>
+    </div>`:''}
+  </div>`;
+}
+function rmToggle(id){ if(rmOpen.has(id)) rmOpen.delete(id); else rmOpen.add(id); rmDraw(); }
+async function rmSet(id, patch){
+  const row={...patch, updated_by:meName(), updated_at:new Date().toISOString()};
+  if(patch.status) row.done_at=patch.status==='done'?new Date().toISOString():null;
+  const r=await sb('roadmap?id=eq.'+id,{method:'PATCH',headers:{'Prefer':'return=minimal'},body:JSON.stringify(row)});
+  if(!r.ok){ toast('Could not save'); return; }
+  const x=(rmItems||[]).find(i=>i.id===id); if(x) Object.assign(x,row);
+  toast(patch.status?'✓ '+rmStatus(patch.status)[1]:'✓ Saved'); rmDraw();
+}
+function rmEdit(id, phase){
+  const x=id?(rmItems||[]).find(i=>i.id===id):null;
+  const ph=x?x.phase:(phase||0);
+  openModal(`<span class="modal-close" onclick="closeModal()">✕</span><h3 style="margin-bottom:12px">${x?'Edit step':'Add a step'}</h3>
+    <div class="field" style="margin-bottom:10px"><label>Step</label><input id="rm-t" value="${esc(x?x.title:'')}"></div>
+    <div class="field" style="margin-bottom:10px"><label>What it is</label><textarea id="rm-d" rows="3" style="width:100%">${esc(x?x.detail||'':'')}</textarea></div>
+    <div class="field" style="margin-bottom:10px"><label>How we test it</label><input id="rm-x" value="${esc(x?x.test||'':'')}"></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <div class="field" style="flex:1;min-width:140px;margin-bottom:10px"><label>Who</label><input id="rm-o" list="rm-owners" value="${esc(x?x.owner||'':'David')}"><datalist id="rm-owners">${['David','Aron','Claude','RepairDesk','BlockChyp','Scanovator'].map(o=>`<option>${o}</option>`).join('')}</datalist></div>
+      <div class="field" style="flex:2;min-width:200px;margin-bottom:10px"><label>Phase</label><select id="rm-p">${RM_PHASES.map((p,i)=>`<option value="${i}"${i===ph?' selected':''}>${i} — ${esc(p)}</option>`).join('')}</select></div></div>
+    <div id="rm-err" style="color:var(--red);font-size:12.5px;min-height:16px"></div>
+    <div style="display:flex;gap:8px"><button class="btn btn-gold" style="flex:1" onclick="rmSave(${x?x.id:'null'})">${x?'Save':'Add step'}</button>
+      ${x?`<button class="btn btn-ghost" onclick="rmDelete(${x.id})">🗑️</button>`:''}</div>`);
+}
+async function rmSave(id){
+  const v=i=>(document.getElementById(i)||{}).value||'';
+  if(!v('rm-t').trim()){ document.getElementById('rm-err').textContent='Enter the step'; return; }
+  const phase=+v('rm-p');
+  const row={title:v('rm-t').trim(), detail:v('rm-d').trim()||null, test:v('rm-x').trim()||null, owner:v('rm-o').trim()||null, phase, updated_by:meName(), updated_at:new Date().toISOString()};
+  if(!id) row.sort=Math.max(0,...(rmItems||[]).filter(i=>i.phase===phase).map(i=>i.sort||0))+1;
+  const r=id?await sb('roadmap?id=eq.'+id,{method:'PATCH',headers:{'Prefer':'return=minimal'},body:JSON.stringify(row)})
+            :await sb('roadmap',{method:'POST',headers:{'Prefer':'return=minimal'},body:JSON.stringify(row)});
+  if(!r.ok){ document.getElementById('rm-err').textContent='Could not save (HTTP '+r.status+')'; return; }
+  closeModal(); await rmLoad(); rmDraw();
+}
+async function rmDelete(id){
+  if(!confirm('Delete this step?')) return;
+  const r=await sb('roadmap?id=eq.'+id,{method:'DELETE'});
+  if(r.ok){ closeModal(); await rmLoad(); rmDraw(); } else toast('Could not delete');
+}
 
 // ========================================================================
 // CARD PAYMENTS — BlockChyp (admin only)
