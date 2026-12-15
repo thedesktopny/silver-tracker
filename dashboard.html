@@ -317,7 +317,7 @@ tr.clickable:hover td{background:var(--surface2)}
     <div class="sidebar-nav" id="sidebar-nav"></div>
     <div class="sidebar-foot">
       <div class="clk"><span class="live-dot"></span><span id="live-clock">--:--:--</span></div>
-      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-12-15-c</div>
+      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-12-15-e</div>
       <div id="me-label" style="font-size:11px;color:var(--sidebar-text);margin-top:8px;line-height:1.35"></div>
       <button class="logout-btn" onclick="doLogout()">Log Out</button>
     </div>
@@ -1401,7 +1401,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-15-c';
+const APP_VERSION='2026-12-15-e';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -8074,9 +8074,10 @@ function rmDraw(){
       const pDone=list.filter(x=>x.status==='done').length, pTot=list.length;
       if(rmOwner!=='all') list=list.filter(x=>x.owner===rmOwner);
       if(rmHideDone) list=list.filter(x=>x.status!=='done');
-      return `<div class="card">
+      const allDone=pTot>0&&pDone===pTot;
+      return `<div class="card" style="${allDone?'background:rgba(34,160,90,.14);border:2px solid var(--green)':''}">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px">
-          <div class="card-label" style="margin:0">Phase ${pi} — ${esc(ph)}</div>
+          <div class="card-label" style="margin:0;${allDone?'color:var(--green)':''}">${allDone?'✅ ':''}Phase ${pi} — ${esc(ph)}</div>
           <div style="display:flex;gap:8px;align-items:center"><span style="font-size:12px;color:${pTot&&pDone===pTot?'var(--green)':'var(--ink3)'}">${pDone}/${pTot} done</span>
             <button class="btn btn-ghost btn-sm" onclick="rmEdit(null,${pi})">+ Add step</button></div></div>
         ${list.map(x=>rmRowHtml(x)).join('')||'<div style="font-size:12.5px;color:var(--ink3);padding:4px 0">Nothing to show</div>'}
@@ -8085,10 +8086,11 @@ function rmDraw(){
 function rmRowHtml(x){
   const [k,l,c]=rmStatus(x.status), open=rmOpen.has(x.id);
   const when=v=>v?new Date(v).toLocaleDateString([], {month:'short',day:'numeric'}):'';
-  return `<div style="border-top:1px solid var(--border);padding:9px 0">
+  const isDone=k==='done';
+  return `<div style="border-top:1px solid var(--border);padding:9px 10px;margin:0 -10px;${isDone?'background:rgba(34,160,90,.12);border-left:4px solid var(--green)':''}">
     <div style="display:flex;gap:10px;align-items:center">
       <select onchange="rmSet(${x.id},{status:this.value})" style="width:auto;padding:4px 7px;font-size:12px;font-weight:700;color:${c};border-color:${c}">${RM_STATUS.map(s=>`<option value="${s[0]}"${s[0]===k?' selected':''}>${s[1]}</option>`).join('')}</select>
-      <div class="clickable" style="flex:1;font-weight:600;${k==='done'?'text-decoration:line-through;color:var(--ink3)':''}" onclick="rmToggle(${x.id})">${open?'▾':'▸'} ${esc(x.title)}</div>
+      <div class="clickable" style="flex:1;font-weight:600;${k==='done'?'color:var(--green)':''}" onclick="rmToggle(${x.id})">${open?'▾':'▸'} ${esc(x.title)}</div>
       <span style="font-size:11.5px;color:var(--ink3);white-space:nowrap">${esc(x.owner||'')}${x.status==='done'&&x.done_at?' · '+when(x.done_at):''}</span>
     </div>
     ${open?`<div style="margin:8px 0 2px 4px;font-size:13px">
@@ -8254,7 +8256,8 @@ function bcDraw(){
       <button class="btn btn-gold" ${bcBusy?'disabled':''} onclick="bcCharge()">${bcBusy?esc(bcBusy):(bcF.how==='terminal'?'Charge card':'Create payment link')}</button>
     </div>
     ${res?bcResultHtml(res):''}
-    ${bcLogHtml()}`;
+    ${bcLogHtml()}
+    ${bcAllHtml()}`;
 }
 function bcResultHtml(r){
   const d=r.data||{};
@@ -8297,21 +8300,21 @@ async function bcCharge(){
   }
   bcBusy=''; await bcLoadLog(); bcDraw();
 }
-async function bcVoid(txId){
+async function bcVoid(txId, fromAll){
   if(!confirm('Void this charge? It is cancelled and never reaches the customer\'s statement. (Only works the same day, before the batch closes.)')) return;
   try{ const j=await bcCall('void',{transactionId:txId}); const d=j.data||{};
     toast(d.success||d.approved?'✅ Voided':'❌ '+(d.responseDescription||d.error||'Could not void — use Refund instead')); }
   catch(e){ toast('❌ '+e.message); }
-  await bcLoadLog(); bcDraw();
+  await bcLoadLog(); if(bcAll) await bcAllLoad(false); else bcDraw();
 }
-async function bcRefund(txId, max){
+async function bcRefund(txId, max, fromAll){
   const v=prompt('Refund how much? (up to '+money(max)+')', (+max).toFixed(2)); if(v===null) return;
   const a=parseFloat(String(v).replace(/[^0-9.]/g,'')); if(!(a>0) || a>max+0.001){ toast('Enter an amount up to '+money(max)); return; }
   if(!confirm('Refund '+money(a)+' to the card?')) return;
   try{ const j=await bcCall('refund',{transactionId:txId, amount:a.toFixed(2)}); const d=j.data||{};
     toast(d.approved||d.success?'✅ Refunded '+money(a):'❌ '+(d.responseDescription||d.error||'Refund failed')); }
   catch(e){ toast('❌ '+e.message); }
-  await bcLoadLog(); bcDraw();
+  await bcLoadLog(); if(bcAll) await bcAllLoad(false); else bcDraw();
 }
 async function bcLinkStatus(code){
   if(!code) return;
@@ -8319,6 +8322,45 @@ async function bcLinkStatus(code){
     const paid=(d.transactions||[]).some(t=>t.approved) || /paid|complete/i.test(String(d.status||''));
     toast(paid?'✅ Paid':'⏳ Not paid yet'+(d.status?' ('+d.status+')':'')); }
   catch(e){ toast('❌ '+e.message); }
+}
+// Every card payment in BlockChyp — including ones taken through RepairDesk — with
+// Void and Refund. Read 50 at a time, newest first.
+let bcAll=null, bcAllQ='', bcAllBusy=false, bcAllMore=true;
+async function bcAllLoad(more){
+  if(bcAllBusy) return; bcAllBusy=true; bcDraw();
+  try{
+    const start=more&&bcAll?bcAll.length:0;
+    const j=await bcCall('tx-history',{maxResults:50, startIndex:start});
+    const list=((j.data&&j.data.transactions)||[]).filter(t=>t.transactionType!=='enroll');
+    bcAll=(more&&bcAll?bcAll:[]).concat(list);
+    bcAllMore=((j.data&&j.data.transactions)||[]).length===50;
+  }catch(e){ toast('❌ '+(e.message||e)); }
+  bcAllBusy=false; bcDraw();
+}
+function bcAllHtml(){
+  const head=`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+    <div class="card-label" style="margin:0">All card payments in BlockChyp ${tipHtml('Every card transaction on your merchant account, also the ones taken through RepairDesk. Void cancels a charge the same day (before the batch closes); Refund gives money back after that.')}</div>
+    <div style="display:flex;gap:6px;align-items:center">${bcAll?`<input id="bc-q" placeholder="Amount, last 4 or name" value="${esc(bcAllQ)}" oninput="bcAllQ=this.value;bcDraw();const i=document.getElementById('bc-q');i.focus();i.setSelectionRange(i.value.length,i.value.length)" style="width:180px;padding:6px 8px;font-size:12.5px">`:''}
+      <button class="btn btn-ghost btn-sm" ${bcAllBusy?'disabled':''} onclick="bcAllLoad(false)">${bcAllBusy?'Loading…':bcAll?'⟳ Refresh':'Show payments'}</button></div></div>`;
+  if(!bcAll) return `<div class="card">${head}</div>`;
+  const q=bcAllQ.trim().toLowerCase(), qd=q.replace(/[^0-9.]/g,'');
+  const list=bcAll.filter(t=>!q || String(t.cardHolder||'').toLowerCase().includes(q) || String(t.maskedPan||'').endsWith(q.replace(/\D/g,'')||'#') || (qd && (String(t.authorizedAmount||t.requestedAmount||'')===qd || (+qd && Math.abs(+(t.authorizedAmount||t.requestedAmount||0)-(+qd))<0.005))));
+  const chip=t=>{ const st=String(t.status||'').toLowerCase(), ty=String(t.transactionType||'');
+    const m={captured:['Paid','var(--green)'],approved:['Approved','var(--green)'],declined:['Declined','var(--red)'],invalid:['Failed','var(--ink3)'],reversed:['Reversed','var(--ink3)'],voided:['Voided','var(--ink3)'],refunded:['Refunded','var(--orange)']}[st]||[st||ty,'var(--ink2)'];
+    return `<span style="font-size:11.5px;font-weight:700;color:${m[1]}">${esc(ty!=='charge'?ty+' · ':'')}${esc(m[0])}</span>`; };
+  const canAct=t=>t.transactionType==='charge' && /captured|approved/i.test(String(t.status||'')) && t.approved;
+  return `<div class="card">${head}
+    <div style="overflow-x:auto;margin-top:8px"><table style="font-size:13px"><thead><tr><th>When</th><th style="text-align:right">Amount</th><th>Card</th><th>Name</th><th>Status</th><th></th></tr></thead><tbody>
+    ${list.map(t=>{ const amt=+(t.authorizedAmount||t.requestedAmount||0);
+      return `<tr><td style="white-space:nowrap">${t.timestamp?new Date(t.timestamp).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):''}</td>
+        <td style="text-align:right;font-weight:700">${money(amt)}</td>
+        <td style="white-space:nowrap">${esc(t.paymentType||'')} ${esc(String(t.maskedPan||'').replace(/^\*+/,'•••• '))}${t.entryMethod?` <span style="font-size:11px;color:var(--ink3)">${esc(t.entryMethod)}</span>`:''}</td>
+        <td>${esc(t.cardHolder&&t.cardHolder!=='/'?t.cardHolder:'')}</td>
+        <td>${chip(t)}</td>
+        <td style="white-space:nowrap">${canAct(t)?`<button class="btn btn-ghost btn-sm" onclick="bcVoid('${jsstr(t.transactionId)}',true)">Void</button><button class="btn btn-ghost btn-sm" onclick="bcRefund('${jsstr(t.transactionId)}',${amt},true)">Refund</button>`:''}</td></tr>`; }).join('')||'<tr><td colspan="6" class="empty">No payments match</td></tr>'}
+    </tbody></table></div>
+    ${bcAllMore&&!q?`<div style="text-align:center;margin-top:8px"><button class="btn btn-ghost btn-sm" ${bcAllBusy?'disabled':''} onclick="bcAllLoad(true)">Show older</button></div>`:''}
+  </div>`;
 }
 function bcLogHtml(){
   if(!Array.isArray(bcLog)||!bcLog.length) return '';
