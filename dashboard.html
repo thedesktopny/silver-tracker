@@ -544,7 +544,7 @@ const NAV_ITEMS = [
   {route:'settings', label:'Settings', icon:'⚙'},
   // New screens — admin only for now; they save into RepairDesk
   {route:'gcust', label:'Customers (new)', icon:'👤', sep:true},
-  {route:'gticket', label:'New tickets', icon:'🧾'},
+  {route:'gticket', label:'Tickets (new)', icon:'🧾'},
   {route:'gprice', label:'Price list (new)', icon:'🏷️'},
 ];
 
@@ -578,7 +578,7 @@ function h(route,param){ return '#/'+route+(param!=null?'/'+encodeURIComponent(p
 // the hover text on the menu. Aron approves the wording; edit freely.
 const PAGE_TIPS={
   gcust:'Admin only for now. Every customer — search, edit, add. Saves into RepairDesk too.',
-  gticket:'Admin only for now. Make a new ticket — it is saved into RepairDesk with the next T-number.',
+  gticket:'Admin only for now. Every ticket, searchable — and make a new one (saved into RepairDesk with the next T-number).',
   gprice:'Admin only for now. Services and piece types with their usual price.',
   roadmap:'Admin only. The plan for leaving RepairDesk — every step, who does it, how we test it, and where it stands.',
   payments:'Admin only. Charge a card through BlockChyp — on a terminal or with a payment link — and void or refund it.',
@@ -1389,7 +1389,7 @@ function navigate(hash){
 function currentRoute(){ return (location.hash.replace(/^#\/?/,'').split('/')[0])||'live'; }
 function currentParam(){ const p=location.hash.replace(/^#\/?/,'').split('/')[1]; return p?decodeURIComponent(p):null; }
 
-const ROUTE_LABELS={gcust:'Customers (new)',gticket:'New tickets',gprice:'Price list (new)',leads:'Leads & Calls',live:'Live',pipeline:'Pipeline',repairs:'Repairs',kpi:'Weekly KPIs',inventory:'Inventory Costs',inbox:'Inbox',boxes:'Boxes',priority:'What to Work On',costs:'Costs',photofind:'Find by Photo',hold:'On Hold',ask:'Ask Glint',attention:'Needs Attention',timeline:'Day Timeline',production:'Production',print:'Print Labels',reports:'Reports',insights:'Insights',orders:'Orders',history:'History',workers:'Workers',labels:'Labels',settings:'Settings',item:'Item',order:'Order',worker:'Worker',stat:'Live'};
+const ROUTE_LABELS={gcust:'Customers (new)',gticket:'Tickets (new)',gprice:'Price list (new)',leads:'Leads & Calls',live:'Live',pipeline:'Pipeline',repairs:'Repairs',kpi:'Weekly KPIs',inventory:'Inventory Costs',inbox:'Inbox',boxes:'Boxes',priority:'What to Work On',costs:'Costs',photofind:'Find by Photo',hold:'On Hold',ask:'Ask Glint',attention:'Needs Attention',timeline:'Day Timeline',production:'Production',print:'Print Labels',reports:'Reports',insights:'Insights',orders:'Orders',history:'History',workers:'Workers',labels:'Labels',settings:'Settings',item:'Item',order:'Order',worker:'Worker',stat:'Live'};
 
 function renderBreadcrumb(){
   const route=currentRoute(), param=currentParam();
@@ -1408,7 +1408,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-16-c';
+const APP_VERSION='2026-12-16-d';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -12405,13 +12405,13 @@ function gPriceDraw(){
     ${pcs.slice(0,300).map(p=>`<div style="display:flex;gap:8px;align-items:center;padding:5px 0;border-top:1px solid var(--border);${p.active?'':'opacity:.5'}">
       <input value="${esc(p.name)}" style="flex:1;padding:6px" onchange="gCatSave('piece',{id:${p.id},name:this.value,default_price:'${p.default_price??''}',active:${p.active}})">
       <span style="color:var(--ink3)">$</span><input value="${p.default_price??''}" inputmode="decimal" style="width:90px;padding:6px" onchange="gCatSave('piece',{id:${p.id},name:'${jsstr(p.name)}',default_price:this.value,active:${p.active}})">
-      <span style="font-size:12px;color:var(--ink3);min-width:60px">${p.used?p.used+'×':''}</span>
+      <span style="font-size:12px;color:var(--ink3);min-width:95px">${p.used?'used '+p.used+' times':''}</span>
       <button class="btn btn-ghost" onclick="gCatSave('piece',{id:${p.id},name:'${jsstr(p.name)}',default_price:'${p.default_price??''}',active:${!p.active}})">${p.active?'Hide':'Show'}</button></div>`).join('')}
     ${pcs.length>300?`<div class="empty">Showing 300 — search to find others.</div>`:''}</div>
   <div class="card"><div class="card-label">Services <span style="text-transform:none;font-weight:400">— the buttons you tap on each piece. No price here: RepairDesk prices each piece, not each service.</span></div>
     ${(gCat.services||[]).map(s=>`<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--border);${s.active?'':'opacity:.5'}">
       <input value="${esc(s.name)}" style="flex:1;padding:7px" onchange="gCatSave('service',{id:${s.id},name:this.value,active:${s.active}})">
-      <span style="font-size:12px;color:var(--ink3);min-width:90px">${s.used?s.used+' pieces':''}</span>
+      <span style="font-size:12px;color:var(--ink3);min-width:95px">${s.used?'used '+s.used+' times':''}</span>
       <button class="btn btn-ghost" onclick="gCatSave('service',{id:${s.id},name:'${jsstr(s.name)}',active:${!s.active}})">${s.active?'Hide':'Show'}</button></div>`).join('')}
     <div style="display:flex;gap:8px;margin-top:8px"><input id="g-new-svc" placeholder="New service" style="flex:1;padding:7px"><button class="btn btn-gold" onclick="const i=document.getElementById('g-new-svc');if(i.value.trim())gCatSave('service',{name:i.value})">+ Add</button></div></div>`;
 }
@@ -12436,15 +12436,36 @@ async function renderGTicketPage(param){
     }catch(e){ document.getElementById('g-body').innerHTML=gErr(e); }
     return;
   }
-  el.innerHTML=gHead('Tickets','New tickets are saved into RepairDesk with the next T-number. This list shows the ones made from this screen.')+'<div id="g-body"><div class="card"><div class="empty">Loading…</div></div></div>';
+  el.innerHTML=gHead('Tickets','Every ticket, newest first — search by ticket number, customer, phone, piece or status. New tickets are saved into RepairDesk with the next T-number.')+
+    `<div class="card"><div style="display:flex;gap:8px;flex-wrap:wrap">
+       <input id="g-tq" placeholder="Search ticket number, customer, phone, piece or status" value="${esc(gTkQ)}" style="flex:1;min-width:220px;padding:10px;font-size:15px" oninput="gTkSearchSoon(this.value)">
+       <a class="btn btn-gold" href="${h('gticket','new')}">+ New ticket</a></div>
+       <div id="g-tres" style="margin-top:10px"><div class="empty">Loading…</div></div></div>`;
+  gTkSearch(gTkQ);
+}
+let gTkQ='', gTkPage=0, _gTkT=null;
+function gTkSearchSoon(v){ gTkQ=v; gTkPage=0; clearTimeout(_gTkT); _gTkT=setTimeout(()=>gTkSearch(v),300); }
+function gTkGo(d){ gTkPage=Math.max(0,gTkPage+d); gTkSearch(gTkQ); }
+async function gTkSearch(q){
+  const el=document.getElementById('g-tres'); if(!el) return;
   try{
-    gTkList=(await gCall('tickets_list')).rows||[];
-    document.getElementById('g-body').innerHTML=`<div class="card"><a class="btn btn-gold" href="${h('gticket','new')}">+ New ticket</a></div>
-      <div class="card"><div class="card-label">Made from this screen (${gTkList.length})</div>
-      ${gTkList.length?`<div style="overflow-x:auto"><table style="width:100%"><thead><tr><th>Ticket</th><th>Customer</th><th>Pieces</th><th>Total</th><th>Created</th></tr></thead><tbody>
-        ${gTkList.map(t=>`<tr style="cursor:pointer" onclick="location.hash='${h('order',t.number)}'"><td><b>${esc(t.number)}</b></td><td>${esc(gName(t.g_customers))}</td><td>${t.pieces||''}</td><td>${gMoney(t.total)}</td><td>${gDate(t.created_at)} ${esc(t.created_by||'')}</td></tr>`).join('')}
-      </tbody></table></div>`:'<div class="empty">None yet — press “New ticket”.</div>'}</div>`;
-  }catch(e){ document.getElementById('g-body').innerHTML=gErr(e); }
+    const r=await gCall('tickets_all',{q, page:gTkPage});
+    if(q!==gTkQ) return;
+    const rows=r.rows||[], tot=r.total||rows.length, made=new Set(r.made||[]);
+    const from=gTkPage*50+1, to=gTkPage*50+rows.length;
+    const pager=tot>50?`<div style="display:flex;gap:8px;align-items:center;justify-content:center;margin-top:10px">
+        <button class="btn btn-ghost" ${gTkPage?'':'disabled'} onclick="gTkGo(-1)">‹ Back</button>
+        <span style="font-size:13px;color:var(--ink2)">Page ${gTkPage+1} of ${Math.ceil(tot/50)}</span>
+        <button class="btn btn-ghost" ${to<tot?'':'disabled'} onclick="gTkGo(1)">Next ›</button></div>`:'';
+    el.innerHTML=!rows.length?`<div class="empty">${q?'No ticket matches “'+esc(q)+'”.':'No tickets yet.'}</div>`:
+      `<div style="font-size:12px;color:var(--ink3);margin-bottom:6px">${from}–${to} of ${tot.toLocaleString()} ${q?'found':'tickets, newest first'}</div>
+       <div style="overflow-x:auto"><table style="width:100%"><thead><tr><th>Ticket</th><th>Customer</th><th>Pieces</th><th>Status</th><th>Total</th><th>Created</th></tr></thead><tbody>
+       ${rows.map(t=>`<tr style="cursor:pointer" onclick="location.hash='${h('order',t.order_id)}'"><td><b>${esc(t.order_id||'')}</b>${made.has(t.order_id)?' <span title="Made from the new ticket screen" style="font-size:10px;font-weight:800;background:#dbeafe;color:#1e40af;border-radius:5px;padding:1px 5px">NEW</span>':''}</td>
+         <td>${esc(t.customer_name||'')}<div style="font-size:12px;color:var(--ink3)">${esc(t.mobile||'')}</div></td>
+         <td style="font-size:13px">${t.pieces||0}<div style="font-size:12px;color:var(--ink3);max-width:260px">${esc(t.piece_names||'')}</div></td>
+         <td style="font-size:13px">${esc(t.statuses||'')}</td><td>${esc(t.total||'')}</td><td style="font-size:13px">${gDate(t.created_at)}</td></tr>`).join('')}
+       </tbody></table></div>${pager}`;
+  }catch(e){ el.innerHTML=`<div class="empty" style="color:var(--red)">${esc(e.message)}</div>`; }
 }
 function gNewPiece(){ return {name:'', services:[], price:'', box:'', notes:'', photos:[]}; }
 function gTTotals(){
