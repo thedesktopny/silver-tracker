@@ -1408,7 +1408,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-16-l';
+const APP_VERSION='2026-12-16-m';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -11013,6 +11013,27 @@ async function renderOrderDetailPage(oid){
           ;
       })()}</div></div>`;
   }
+  // Money on this ticket: total, what's been paid (each payment), and what's still owed
+  if(t && t.summary && canSeeMoney()){
+    const sm=t.summary, iv=sm.invoice||{}, dep=sm.deposit_invoice||{};
+    const pays=[...(Array.isArray(iv.payments)?iv.payments:[]), ...((dep.isLinked||dep.id)&&Array.isArray(dep.payments)?dep.payments.map(p=>({...p, method:(p.method||'')+' (deposit)'})):[])];
+    const total=rdMoney(sm.total)||0, paid=pays.reduce((a,p)=>a+(rdMoney(p.amount)||0),0);
+    const due=iv.isInvoice?(rdMoney(iv.amount_due)||0):Math.max(0,Math.round((total-paid)*100)/100);
+    const fdt=v=>{ const d=new Date((+v||0)*1000); return isNaN(d)?'':d.toLocaleDateString([], {month:'short',day:'numeric',year:'numeric'}); };
+    html+=`<div class="card"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
+      <div class="card-label" style="margin:0">Payment</div>
+      ${isOwner()&&sm.id?`<button class="btn btn-gold btn-sm" onclick="navigate('${h('gpay',sm.id)}')">💵 Take payment</button>`:''}</div>
+      <div style="display:flex;gap:22px;flex-wrap:wrap;margin-top:8px;font-size:14px">
+        <div>Total<div style="font-size:18px;font-weight:800">${money(total)}</div></div>
+        <div>Paid<div style="font-size:18px;font-weight:800;color:var(--green)">${money(paid)}</div></div>
+        <div>Balance due<div style="font-size:18px;font-weight:800;color:${due>0.009?'var(--red)':'var(--green)'}">${due>0.009?money(due):'Paid in full'}</div></div>
+        ${iv.isInvoice?'':'<div style="font-size:12px;color:var(--ink3);align-self:flex-end">no invoice yet</div>'}
+      </div>
+      ${pays.length?`<div style="margin-top:10px;font-size:13px">${pays.map(p=>`<div style="border-top:1px solid var(--border);padding:5px 0;display:flex;gap:10px;flex-wrap:wrap">
+        <b>${money(rdMoney(p.amount)||0)}</b><span>${esc(p.method||'')}</span><span style="color:var(--ink3)">${fdt(p.payment_date)}</span>${p.notes?`<span style="color:var(--ink3);font-size:12px">${esc(p.notes)}</span>`:''}</div>`).join('')}</div>`
+        :'<div style="font-size:12.5px;color:var(--ink3);margin-top:8px">No payments yet.</div>'}
+    </div>`;
+  }
   { const sm=scanovMediaHtml(oid); if(sm) html+='<div class="card">'+sm.replace('margin-top:14px','margin-top:0')+'</div>'; }
 
   html+=`<div class="card">
@@ -12796,7 +12817,13 @@ function gPDraw(){
       <div style="text-align:right;font-size:14px;line-height:1.7">Total <b>${gMoney(i.total)}</b><br>Paid <b>${gMoney(i.paid)}</b><br><span style="font-size:18px">Balance due <b style="color:${i.due>0.009?'var(--red)':'var(--green)'}">${gMoney(i.due)}</b></span></div></div>
     ${(i.payments||[]).length?`<div style="margin-top:10px;font-size:12.5px;color:var(--ink2)">${i.payments.map(p=>`<div style="border-top:1px solid var(--border);padding:4px 0">${gMoney(p.amount)} · ${esc(p.method||'')} · ${gDate(p.date)}${p.notes?' · <span style="color:var(--ink3)">'+esc(p.notes)+'</span>':''}</div>`).join('')}</div>`:''}</div>
   <div class="card"><div class="card-label">Payment</div>
-    <div class="field" style="max-width:200px"><label>Amount $</label><input inputmode="decimal" value="${esc(gP.amount)}" oninput="gP.amount=this.value" style="font-size:18px;font-weight:700"></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+      <div class="field" style="max-width:200px;margin:0"><label>Amount $</label><input id="gp-amt" inputmode="decimal" value="${esc(gP.amount)}" oninput="gP.amount=this.value;gPLeft()" style="font-size:18px;font-weight:700"></div>
+      ${i.due>0.009?`<button class="btn btn-ghost btn-sm" onclick="gPSet(${i.due})">Full balance ${gMoney(i.due)}</button>
+        <button class="btn btn-ghost btn-sm" onclick="gPSet(${Math.round(i.due*50)/100})">Half ${gMoney(Math.round(i.due*50)/100)}</button>
+        <button class="btn btn-ghost btn-sm" onclick="gPSet('')">Other amount</button>`:''}
+    </div>
+    <div id="gp-left" style="font-size:12.5px;color:var(--ink2);margin-top:6px"></div>
     <div class="seg" style="margin:10px 0;flex-wrap:wrap">${seg('terminal','💳 Terminal')}${seg('card','⌨️ Type a card')}${seg('link','🔗 Payment link')}${seg('Cash','💵 Cash')}${seg('Zelle','Zelle')}${seg('Check','Check')}${seg('Other','Other')}</div>
     ${how==='terminal'?`<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
         <div class="field" style="min-width:200px;margin:0"><label>Terminal</label><input value="${esc(bcF.terminal)}" oninput="bcF.terminal=this.value;try{localStorage.setItem('glint_bc_terminal',this.value)}catch(e){}" placeholder="Terminal name"></div>
@@ -12814,7 +12841,18 @@ function gPDraw(){
     <div id="gp-err" style="color:var(--red);font-size:12.5px;min-height:16px;margin-top:8px"></div>
     <button class="btn btn-gold" ${gP.busy?'disabled':''} onclick="gPGo()">${gP.busy?esc(gP.busy):how==='link'?'Send payment link':card?'Charge card':'Record '+how+' payment'}</button></div>
   ${res?`<div class="card" style="border-left:4px solid ${res.ok?'var(--green)':'var(--red)'}"><div style="font-weight:800;font-size:16px;color:${res.ok?'var(--green)':'var(--red)'}">${esc(res.title)}</div><div style="font-size:13px;margin-top:4px">${res.html||''}</div></div>`:''}`;
+  gPLeft();
   if(how==='card' && !gP.busy) bcMountCard();
+}
+// Partial payments are fine: show what will still be owed after this payment
+function gPSet(v){ gP.amount=v===''?'':(+v).toFixed(2); const el=document.getElementById('gp-amt'); if(el){ el.value=gP.amount; el.focus(); } gPLeft(); }
+function gPLeft(){
+  const el=document.getElementById('gp-left'); if(!el||!gP) return;
+  const due=gP.info.due||0, amt=parseFloat(String(gP.amount).replace(/[^0-9.]/g,''))||0;
+  if(!amt){ el.textContent='Type any amount — partial payments are fine; the rest stays as balance due.'; return; }
+  const left=Math.round((due-amt)*100)/100;
+  el.innerHTML=left>0.009?`Partial payment — <b>${gMoney(left)}</b> will still be owed after this.`
+    :left<-0.009?`<span style="color:var(--orange)">This is ${gMoney(-left)} more than the balance due.</span>`:'<span style="color:var(--green)">This pays the ticket in full.</span>';
 }
 async function gPGo(){
   const err=document.getElementById('gp-err'); err.textContent='';
