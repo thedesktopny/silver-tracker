@@ -1408,7 +1408,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-16-h';
+const APP_VERSION='2026-12-16-i';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -8375,7 +8375,7 @@ async function bcLinkStatus(code, quiet){
     const j=await bcCall('payment-link-status',{linkCode:code}); const d=j.data||{};
     const tx=(d.lastTransaction&&d.lastTransaction.approved?d.lastTransaction:null)||(d.transactions||[]).find(t=>t&&t.approved);
     const paid=!!tx || /^(paid|complete)/i.test(String(d.status||''));
-    bcLinkSt[code]={paid, card:tx?((tx.paymentType||'')+' '+(tx.maskedPan||'')).trim():'', txId:tx&&tx.transactionId||'', amount:tx&&+(tx.authorizedAmount||d.amount)||null, checked:Date.now()};
+    bcLinkSt[code]={paid, card:tx?((tx.paymentType||'')+' '+(tx.maskedPan||'')).trim():'', txId:tx&&tx.transactionId||'', authCode:tx&&tx.authCode||'', amount:tx&&+(tx.authorizedAmount||d.amount)||null, checked:Date.now()};
     if(paid){ try{ const keep={}; Object.entries(bcLinkSt).forEach(([k,v])=>{ if(v.paid) keep[k]=v; }); localStorage.setItem('glint_link_paid',JSON.stringify(keep)); }catch(e){} }
     if(!quiet) toast(paid?'✅ Paid':'⏳ Not paid yet');
     return bcLinkSt[code];
@@ -8435,25 +8435,48 @@ function bcAllHtml(){
 function bcLogHtml(){
   if(!Array.isArray(bcLog)||!bcLog.length) return '';
   const fd=v=>new Date(v).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+  // Voids and refunds are shown ON the payment they undo (crossed out / "refunded"), not as separate lines.
+  // They're matched by the payment's transaction number, or (older entries) by its bank approval code.
+  const auth=x=>x.auth_code||(x.raw&&x.raw.authCode)||(x.kind==='link'&&x.link_code&&bcLinkSt[x.link_code]&&bcLinkSt[x.link_code].authCode)||'';
+  const txOf=x=>x.transaction_id||(x.kind==='link'&&x.link_code&&bcLinkSt[x.link_code]&&bcLinkSt[x.link_code].txId)||'';
+  const pays=bcLog.filter(x=>x.kind==='charge'||x.kind==='link');
+  const used=new Set();
+  pays.forEach(x=>{ x._voids=[]; x._refunds=[]; });
+  bcLog.filter(u=>(u.kind==='void'||u.kind==='refund')&&u.approved).forEach(u=>{
+    const ua=(u.raw&&u.raw.authCode)||u.auth_code||'';
+    const o=pays.find(x=>(u.transaction_id&&txOf(x)===u.transaction_id)) || (ua?pays.find(x=>auth(x)&&auth(x)===ua):null);
+    if(!o) return;
+    (u.kind==='void'?o._voids:o._refunds).push(u); used.add(u.id);
+  });
+  const rows=bcLog.filter(x=>!used.has(x.id));
   return `<div class="card"><div class="card-label">Recent card activity</div><div style="overflow-x:auto"><table style="font-size:13px">
     <thead><tr><th>When</th><th>What</th><th style="text-align:right">Amount</th><th>Card / link</th><th>Result</th><th>By</th><th></th></tr></thead><tbody>
-    ${bcLog.map(x=>{
+    ${rows.map(x=>{
       const what={charge:'💳 Charge'+(x.terminal?' · '+x.terminal:''), link:'🔗 Payment link', void:'↩ Void', refund:'↩ Refund'}[x.kind]||x.kind;
       const ok=x.approved;
-      return `<tr><td style="white-space:nowrap">${fd(x.created_at)}</td>
+      const v=(x._voids||[])[0];
+      const voided=!!(x.voided||v);
+      const refunded=(x._refunds||[]).reduce((a,r)=>a+(+r.amount||0),0) || (+x.refunded||0);
+      const fully=refunded && +x.amount && refunded>=+x.amount-0.001;
+      const st=x.kind==='link'?bcLinkSt[x.link_code]:null;
+      const paidTx=x.kind==='charge'?(ok&&x.transaction_id):(st&&st.paid&&st.txId);
+      const strike=voided||fully;
+      let result;
+      if(voided) result=`<span style="color:var(--ink3);font-weight:700">↩ Voided</span>${v?`<div style="font-size:11.5px;color:var(--ink3)">${fd(v.created_at)} · ${esc(v.by_name||'')}</div>`:''}`;
+      else if(!ok) result=`<span style="color:var(--red)">✗ ${esc(x.message||'Declined')}</span>`;
+      else if(x.kind!=='link') result='<span style="color:var(--green);font-weight:700">✓ OK</span>';
+      else if(st&&st.paid) result=`<span style="color:var(--green);font-weight:700">✓ Paid</span>${st.card?`<div style="font-size:11.5px;color:var(--ink3)">${esc(st.card)}</div>`:''}`;
+      else if(st) result='<span style="color:var(--orange);font-weight:700">⏳ Not paid yet</span><div style="font-size:11px;color:var(--ink3)">link sent</div>';
+      else result=`<span style="color:var(--green);font-weight:700">✓ Sent</span><div style="font-size:11px;color:var(--ink3)">${bcLinkBusy?'checking if paid…':''}</div>`;
+      if(!voided && refunded) result+=`<div style="font-size:11.5px;color:var(--orange);font-weight:700">↩ ${fully?'Refunded':'Refunded '+money(refunded)}</div>${(x._refunds||[]).map(r=>`<div style="font-size:11px;color:var(--ink3)">${money(+r.amount||0)} · ${fd(r.created_at)} · ${esc(r.by_name||'')}</div>`).join('')}`;
+      const canUndo=ok && paidTx && !voided && !fully;
+      return `<tr style="${strike?'opacity:.6':''}"><td style="white-space:nowrap">${fd(x.created_at)}</td>
         <td>${esc(what)}${x.order_ref?` <span class="clickable" onclick="navigate('${h('order',x.order_ref).replace(/'/g,"\\'")}')">${esc(x.order_ref)}</span>`:''}${x.description?`<div style="font-size:11.5px;color:var(--ink3)">${esc(x.description)}</div>`:''}</td>
-        <td style="text-align:right;font-weight:700">${x.amount!=null?money(+x.amount):''}${+x.refunded?`<div style="font-size:11px;color:var(--orange)">refunded ${money(+x.refunded)}</div>`:''}</td>
+        <td style="text-align:right;font-weight:700">${x.amount!=null?(strike?`<s>${money(+x.amount)}</s>`:money(+x.amount)):''}${refunded&&!fully&&!voided?`<div style="font-size:11px;color:var(--orange)">−${money(refunded)}</div>`:''}</td>
         <td style="font-size:12.5px">${x.kind==='link'&&x.link_url?`<a href="${esc(x.link_url)}" target="_blank">open link</a>`:esc(x.card||'')}</td>
-        <td>${(()=>{ if(x.voided) return '<span style="color:var(--ink3)">Voided</span>';
-          if(!ok) return `<span style="color:var(--red)">✗ ${esc(x.message||'Declined')}</span>`;
-          if(x.kind!=='link') return '<span style="color:var(--green);font-weight:700">✓ OK</span>';
-          const st=bcLinkSt[x.link_code];
-          if(st&&st.paid) return `<span style="color:var(--green);font-weight:700">✓ Paid</span>${st.card?`<div style="font-size:11.5px;color:var(--ink3)">${esc(st.card)}</div>`:''}`;
-          if(st) return '<span style="color:var(--orange);font-weight:700">⏳ Not paid yet</span><div style="font-size:11px;color:var(--ink3)">link sent</div>';
-          return `<span style="color:var(--green);font-weight:700">✓ Sent</span><div style="font-size:11px;color:var(--ink3)">${bcLinkBusy?'checking if paid…':''}</div>`; })()}</td>
+        <td>${result}</td>
         <td>${esc(x.by_name||'')}</td>
-        <td style="white-space:nowrap">${x.kind==='charge'&&ok&&!x.voided&&x.transaction_id?`<button class="btn btn-ghost btn-sm" onclick="bcVoid('${jsstr(x.transaction_id)}')">Void</button><button class="btn btn-ghost btn-sm" onclick="bcRefund('${jsstr(x.transaction_id)}',${Math.max(0,(+x.amount||0)-(+x.refunded||0))})">Refund</button>`:''}
-          ${x.kind==='link'&&x.link_code&&bcLinkSt[x.link_code]&&bcLinkSt[x.link_code].paid&&bcLinkSt[x.link_code].txId?`<button class="btn btn-ghost btn-sm" onclick="bcVoid('${jsstr(bcLinkSt[x.link_code].txId)}')">Void</button><button class="btn btn-ghost btn-sm" onclick="bcRefund('${jsstr(bcLinkSt[x.link_code].txId)}',${+bcLinkSt[x.link_code].amount||+x.amount||0})">Refund</button>`:''}</td></tr>`; }).join('')}
+        <td style="white-space:nowrap">${canUndo?`<button class="btn btn-ghost btn-sm" onclick="bcVoid('${jsstr(paidTx)}')">Void</button><button class="btn btn-ghost btn-sm" onclick="bcRefund('${jsstr(paidTx)}',${Math.max(0,(+x.amount||0)-refunded)})">Refund</button>`:''}</td></tr>`; }).join('')}
     </tbody></table></div></div>`;
 }
 
