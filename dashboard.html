@@ -1409,7 +1409,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-16-r';
+const APP_VERSION='2026-12-16-s';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -7158,16 +7158,36 @@ function kpiTotals(det){
   return t;
 }
 
-// Pull one week from RepairDesk, keep the rows, save the totals
+// Read one week from our own backup of RepairDesk (one quick request; keeps working after RepairDesk).
+// Same rows as reading RepairDesk live. Needs the admin PIN, so background refreshes only use it once
+// the PIN has been given; otherwise they fall back to reading RepairDesk live.
+async function kpiFromBackup(key, quiet){
+  if(quiet && !(typeof gPin==='string'&&gPin) && !bcPin) throw new Error('no PIN yet');
+  const {s,e,from,to}=kpiRange(key);
+  const j=await gCall('kpi_week',{from,to});
+  const seenI=new Set(), invoices=[];
+  (j.invoices||[]).forEach(inv=>{ const r=kpiInvoiceRow(inv); const id=r.num||JSON.stringify(inv).slice(0,300); if(seenI.has(id)) return; seenI.add(id);
+    if(!r.skip && r.date && (r.date<s || r.date>=e)) r.skip='dated outside this week'; invoices.push(r); });
+  const payments=(j.payments||[]).map(x=>{ const r=kpiPayRow(x); if(r.date && (r.date<s || r.date>=e)) r.skip='dated outside this week'; return r; });
+  return {invoices, payments, backupAt:j.backup_at};
+}
+// Pull one week, keep the rows, save the totals
 async function kpiPullWeek(key, quiet){
   if(kpiBusy[key]) return;
   kpiBusy[key]=true; drawKpi();
   const det={pulledAt:new Date().toISOString()};
   try{
-    const [inv,pay]=await Promise.allSettled([kpiFetchInvoices(key), kpiFetchPayments(key)]);
-    if(inv.status==='fulfilled') det.invoices=inv.value; else det.invErr=String((inv.reason&&inv.reason.message)||inv.reason);
-    if(pay.status==='fulfilled'){ det.payments=pay.value.rows; det.rdPayTotal=pay.value.rdTotal; det.rdSummary=pay.value.summary; }
-    else det.payErr=String((pay.reason&&pay.reason.message)||pay.reason);
+    let fromBackup=null;
+    try{ fromBackup=await kpiFromBackup(key, quiet); }catch(e){ fromBackup=null; }
+    if(fromBackup){
+      det.invoices=fromBackup.invoices; det.payments=fromBackup.payments; det.source='backup'; det.backupAt=fromBackup.backupAt;
+    }else{
+      det.source='repairdesk';
+      const [inv,pay]=await Promise.allSettled([kpiFetchInvoices(key), kpiFetchPayments(key)]);
+      if(inv.status==='fulfilled') det.invoices=inv.value; else det.invErr=String((inv.reason&&inv.reason.message)||inv.reason);
+      if(pay.status==='fulfilled'){ det.payments=pay.value.rows; det.rdPayTotal=pay.value.rdTotal; det.rdSummary=pay.value.summary; }
+      else det.payErr=String((pay.reason&&pay.reason.message)||pay.reason);
+    }
     kpiDetail[key]=det;
     const t=kpiTotals(det);
     const old=kpiRow(key)||{};
@@ -7189,7 +7209,7 @@ async function kpiPullWeek(key, quiet){
     await loadKpiWeeks();
     if(!quiet){
       if(det.invErr||det.payErr) toast('⚠️ '+weekLabel(key)+': '+[det.invErr?'invoices — '+det.invErr:'', det.payErr?'payments — '+det.payErr:''].filter(Boolean).join(' · '));
-      else toast('✅ '+weekLabel(key)+' pulled — '+t.invCount+' invoices, '+t.payCount+' payments');
+      else toast('✅ '+weekLabel(key)+' — '+t.invCount+' invoices, '+t.payCount+' payments'+(det.source==='backup'?' (from our backup)':' (from RepairDesk)'));
     }
   }catch(e){ if(!quiet) toast('Could not pull: '+(e.message||e)); }
   finally{ kpiBusy[key]=false; drawKpi(); }
@@ -7197,7 +7217,7 @@ async function kpiPullWeek(key, quiet){
 async function kpiPullShown(){
   const weeks=(window._kpiRowKeys||[]).slice();
   if(!weeks.length) return;
-  if(!confirm('Pull all '+weeks.length+' weeks shown from RepairDesk?\n\nIt reads every invoice and payment for each week, so it takes a minute or two. Card fees you typed in are kept.')) return;
+  if(!confirm('Refresh all '+weeks.length+' weeks shown?\n\nIt reads every invoice and payment for each week from our backup of RepairDesk (quick). Card fees you typed in are kept.')) return;
   let n=0;
   for(const k of weeks){ n++; toast('Week '+n+' of '+weeks.length+'…'); await kpiPullWeek(k, true); }
   toast('✅ Pulled '+weeks.length+' weeks');
