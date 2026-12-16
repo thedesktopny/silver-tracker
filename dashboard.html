@@ -542,6 +542,10 @@ const NAV_ITEMS = [
   {route:'timeline', label:'Day Timeline', icon:'🕘'},
   {route:'boxes', label:'Boxes', icon:'📦'},
   {route:'settings', label:'Settings', icon:'⚙'},
+  // New screens — admin only for now; they save into RepairDesk
+  {route:'gcust', label:'Customers (new)', icon:'👤', sep:true},
+  {route:'gticket', label:'New tickets', icon:'🧾'},
+  {route:'gprice', label:'Price list (new)', icon:'🏷️'},
 ];
 
 // ========================================================================
@@ -573,6 +577,9 @@ function h(route,param){ return '#/'+route+(param!=null?'/'+encodeURIComponent(p
 // One or two plain sentences per page — shown as an ⓘ next to each page title and as
 // the hover text on the menu. Aron approves the wording; edit freely.
 const PAGE_TIPS={
+  gcust:'Admin only for now. Every customer — search, edit, add. Saves into RepairDesk too.',
+  gticket:'Admin only for now. Make a new ticket — it is saved into RepairDesk with the next T-number.',
+  gprice:'Admin only for now. Services and piece types with their usual price.',
   roadmap:'Admin only. The plan for leaving RepairDesk — every step, who does it, how we test it, and where it stands.',
   payments:'Admin only. Charge a card through BlockChyp — on a terminal or with a payment link — and void or refund it.',
   stores:'Admin only. Stores and salesmen who send customers: their leads, commission on what those customers actually paid, and commission invoices.',
@@ -1180,7 +1187,7 @@ function isOwner(){ return myLevel()==='owner'; }
 // bills repairs onto invoices sees them, without seeing KPIs or any other money.
 let _moneyScope=null;
 function canSeeMoney(){ return isOwner() || (_moneyScope==='repairs' && !!(me && me.repair_costs)); }
-const MANAGER_HIDDEN=['kpi','inventory','costs','ask','workers','settings','stores','payments','roadmap'];
+const MANAGER_HIDDEN=['kpi','inventory','costs','ask','workers','settings','stores','payments','roadmap','gcust','gticket','gprice'];
 const STAFF_PAGES=['orders','order','item','pipeline','inbox','priority','hold','boxes','photofind'];
 function canOpen(route){
   const lv=myLevel();
@@ -1382,7 +1389,7 @@ function navigate(hash){
 function currentRoute(){ return (location.hash.replace(/^#\/?/,'').split('/')[0])||'live'; }
 function currentParam(){ const p=location.hash.replace(/^#\/?/,'').split('/')[1]; return p?decodeURIComponent(p):null; }
 
-const ROUTE_LABELS={leads:'Leads & Calls',live:'Live',pipeline:'Pipeline',repairs:'Repairs',kpi:'Weekly KPIs',inventory:'Inventory Costs',inbox:'Inbox',boxes:'Boxes',priority:'What to Work On',costs:'Costs',photofind:'Find by Photo',hold:'On Hold',ask:'Ask Glint',attention:'Needs Attention',timeline:'Day Timeline',production:'Production',print:'Print Labels',reports:'Reports',insights:'Insights',orders:'Orders',history:'History',workers:'Workers',labels:'Labels',settings:'Settings',item:'Item',order:'Order',worker:'Worker',stat:'Live'};
+const ROUTE_LABELS={gcust:'Customers (new)',gticket:'New tickets',gprice:'Price list (new)',leads:'Leads & Calls',live:'Live',pipeline:'Pipeline',repairs:'Repairs',kpi:'Weekly KPIs',inventory:'Inventory Costs',inbox:'Inbox',boxes:'Boxes',priority:'What to Work On',costs:'Costs',photofind:'Find by Photo',hold:'On Hold',ask:'Ask Glint',attention:'Needs Attention',timeline:'Day Timeline',production:'Production',print:'Print Labels',reports:'Reports',insights:'Insights',orders:'Orders',history:'History',workers:'Workers',labels:'Labels',settings:'Settings',item:'Item',order:'Order',worker:'Worker',stat:'Live'};
 
 function renderBreadcrumb(){
   const route=currentRoute(), param=currentParam();
@@ -1401,7 +1408,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-15-e';
+const APP_VERSION='2026-12-16-b';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -1461,6 +1468,9 @@ const ROUTE_RENDERERS={
   stores: renderStoresPage,
   payments: renderPaymentsPage,
   roadmap: renderRoadmapPage,
+  gcust: renderGCustPage,
+  gticket: renderGTicketPage,
+  gprice: renderGPricePage,
   timeline: renderTimelinePage,
   production: renderProductionPage,
   costs: renderCostsPage,
@@ -12218,6 +12228,362 @@ async function openPhotosModal(itemId, name, preImgs){
   if(preImgs&&preImgs.length) html+='<div class="card-label">Intake Photos</div><div class="photo-grid">'+preImgs.map(u=>`<img src="${u}" onclick="lightbox('${jsstr(u)}')">`).join('')+'</div>';
   el.innerHTML=html||'<div class="empty">No photos for this item</div>';
 }
+// ========================================================================
+// NEW SCREENS — customers, price list and new tickets. Admin only for now.
+// They save INTO RepairDesk, so RepairDesk gives the T-number and everything it does
+// today keeps working (staff screens, texts, invoices, Scanovator). When we leave
+// RepairDesk, Save switches to our own database and carries on from the last T-number.
+// Every request is checked on the server with the admin PIN.
+// ========================================================================
+let gPin='', gCat=null, gStatus=null, gCustQ='', gCustRows=null, gCust=null, gT=null, gTkList=null, gBusy='';
+const G_SOURCES=['WhatsApp','Phone','Email','Web'];
+const G_TAX={'NY Sales Tax':8.375,'Out Of State':0,'Tax Exempt':0};
+const G_BOXES=(()=>{ const o=[]; for(let a=1;a<=10;a++) for(let b=a;b<=10;b++) o.push(a+'/'+b); return o; })();
+const G_ROUTES=['gcust','gprice','gticket'];
+window.addEventListener('hashchange',()=>{ if(!G_ROUTES.includes(currentRoute())) gPin=''; });
+
+async function gCall(op, params){
+  if(!gPin){
+    const ok=await bcAskPin(); if(!ok) throw new Error('PIN needed');
+    gPin=bcPin; bcPin='';
+  }
+  const r=await edgeCall({action:'g', op, params:params||{}, who:meName(), pin:gPin});
+  let j={}; try{ j=await r.json(); }catch(e){}
+  if(r.status===403){ gPin=''; throw new Error('Wrong admin PIN'); }
+  if(j.error) throw new Error(j.error);
+  return j;
+}
+function gHead(title, sub){
+  return `<div class="page-head"><div><div class="page-title">${title} <span style="font-size:11px;font-weight:800;background:#dbeafe;color:#1e40af;border-radius:6px;padding:2px 7px;vertical-align:middle">NEW</span></div>
+    <div class="page-sub">${sub}</div></div></div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">
+      <a class="btn ${currentRoute()==='gcust'?'btn-gold':'btn-ghost'}" href="${h('gcust')}">👤 Customers</a>
+      <a class="btn ${currentRoute()==='gticket'?'btn-gold':'btn-ghost'}" href="${h('gticket')}">🧾 Tickets</a>
+      <a class="btn ${currentRoute()==='gprice'?'btn-gold':'btn-ghost'}" href="${h('gprice')}">🏷️ Price list</a>
+    </div>`;
+}
+function gNoAccess(){ document.getElementById('content').innerHTML='<div class="card"><div class="empty">Only the admin can open these pages for now.</div></div>'; }
+function gErr(e){ return `<div class="card"><div class="empty" style="color:var(--red)">${esc(e.message||String(e))}</div></div>`; }
+function gName(c){ if(!c) return ''; const n=[c.first_name,c.last_name].filter(Boolean).join(' ').trim(); return n||c.organization||'(no name)'; }
+function gMoney(v){ return '$'+(Math.round((+v||0)*100)/100).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}); }
+function gDate(v){ if(v==null||v==='') return ''; const d=typeof v==='number'||/^\d+$/.test(String(v))?new Date(+v*1000):new Date(v); return isNaN(d)?'':d.toLocaleDateString(); }
+async function gLoadCatalog(force){ if(!gCat||force){ gCat=await gCall('catalog'); } return gCat; }
+
+// ---------------- Customers ----------------
+async function renderGCustPage(param){
+  if(!isOwner()) return gNoAccess();
+  const el=document.getElementById('content');
+  if(param==='new'){ gCust={customer:{order_source:'',tax_class:'NY Sales Tax'}, made:[], history:[]}; try{ await gLoadCatalog(); }catch(e){} el.innerHTML=gHead('New customer','Saved into RepairDesk too, so it shows there right away.')+'<div id="g-body"></div>'; gCustDraw(); return; }
+  if(param){
+    el.innerHTML=gHead('Customer','Changes are saved into RepairDesk too.')+'<div id="g-body"><div class="card"><div class="empty">Loading…</div></div></div>';
+    try{ gCust=await gCall('cust_get',{id:param}); await gLoadCatalog(); gCustDraw(); }
+    catch(e){ document.getElementById('g-body').innerHTML=gErr(e); }
+    return;
+  }
+  el.innerHTML=gHead('Customers','Every RepairDesk customer, searchable. Adding or editing a customer here saves it into RepairDesk too.')+
+    `<div id="g-import"></div>
+     <div class="card"><div style="display:flex;gap:8px;flex-wrap:wrap">
+       <input id="g-q" placeholder="Search name, phone, email, company or city" value="${esc(gCustQ)}" style="flex:1;min-width:220px;padding:10px;font-size:15px" oninput="gCustSearchSoon(this.value)">
+       <a class="btn btn-gold" href="${h('gcust','new')}">+ Add customer</a></div>
+       <div id="g-results" style="margin-top:10px"><div class="empty">Loading…</div></div></div>`;
+  try{
+    gStatus=await gCall('status');
+    gImportDraw();
+    gCustSearch(gCustQ);
+  }catch(e){ document.getElementById('g-results').innerHTML=`<div class="empty" style="color:var(--red)">${esc(e.message)}</div>`; }
+}
+function gImportDraw(){
+  const el=document.getElementById('g-import'); if(!el||!gStatus) return;
+  const s=gStatus;
+  if(s.customers>0 && s.settings && s.settings.imported_at){ el.innerHTML=''; return; }
+  el.innerHTML=`<div class="card" style="border:2px solid var(--gold)"><div style="font-weight:800;margin-bottom:4px">First step: copy from the RepairDesk backup</div>
+    <div style="font-size:13px;color:var(--ink2);margin-bottom:10px">Copies the ${(s.rd_customers||0).toLocaleString()} customers, the services and the piece types (with their usual prices) from our backup. Safe to repeat — it never overwrites anything you've edited here.</div>
+    <button class="btn btn-gold" onclick="gImport(this)" ${gBusy?'disabled':''}>Copy customers and price list</button></div>`;
+}
+async function gImport(btn){
+  if(btn){ btn.disabled=true; btn.textContent='Copying… (about a minute)'; }
+  try{
+    const r=await gCall('import');
+    toast(`✅ Copied ${r.customers.toLocaleString()} customers, ${r.services} services, ${r.piece_types} piece types`);
+    gStatus=await gCall('status'); gCat=null; gImportDraw(); gCustSearch(gCustQ);
+  }catch(e){ toast('❌ '+e.message); if(btn){ btn.disabled=false; btn.textContent='Copy customers and price list'; } }
+}
+let _gQT=null;
+function gCustSearchSoon(v){ gCustQ=v; clearTimeout(_gQT); _gQT=setTimeout(()=>gCustSearch(v),300); }
+async function gCustSearch(q){
+  const el=document.getElementById('g-results'); if(!el) return;
+  try{
+    const r=await gCall('cust_search',{q});
+    if(q!==gCustQ) return;
+    gCustRows=r.rows||[];
+    el.innerHTML=!gCustRows.length?`<div class="empty">${q?'No customer matches “'+esc(q)+'”.':'No customers yet.'}</div>`:
+      `<div style="font-size:12px;color:var(--ink3);margin-bottom:6px">${q?gCustRows.length+(gCustRows.length>=60?'+':'')+' found':'Recently updated'}</div>
+       <div style="overflow-x:auto"><table class="tbl" style="width:100%"><thead><tr><th>Name</th><th>Company</th><th>Phone</th><th>City</th><th>Group</th></tr></thead><tbody>
+       ${gCustRows.map(c=>`<tr style="cursor:pointer" onclick="location.hash='${h('gcust',c.id)}'"><td><b>${esc(gName(c))}</b></td><td>${esc(c.organization||'')}</td><td>${esc(c.mobile||c.phone||'')}</td><td>${esc(c.city||'')}</td><td>${esc(c.group_name||'')}</td></tr>`).join('')}
+       </tbody></table></div>`;
+  }catch(e){ el.innerHTML=`<div class="empty" style="color:var(--red)">${esc(e.message)}</div>`; }
+}
+function gField(k,label,v,opts){
+  opts=opts||{};
+  const style='width:100%;padding:8px;font-size:14px';
+  let input;
+  if(opts.select) input=`<select id="gc-${k}" style="${style}"><option value="">—</option>${opts.select.map(o=>`<option ${o===v?'selected':''}>${esc(o)}</option>`).join('')}</select>`;
+  else if(opts.area) input=`<textarea id="gc-${k}" rows="2" style="${style}">${esc(v||'')}</textarea>`;
+  else input=`<input id="gc-${k}" value="${esc(v||'')}" ${opts.list?`list="${opts.list}"`:''} style="${style}">`;
+  return `<label style="display:block;font-size:12px;color:var(--ink3);font-weight:700${opts.wide?';grid-column:1/-1':''}">${label}${input}</label>`;
+}
+function gCustDraw(){
+  const el=document.getElementById('g-body'); if(!el||!gCust) return;
+  const c=gCust.customer||{};
+  const groups=(gCat&&gCat.groups)||[];
+  el.innerHTML=`<div class="card"><div class="card-label">${c.id?esc(gName(c))+(c.rd_id?` · RepairDesk customer #${c.rd_id}`:' · not in RepairDesk yet — press Save'):'New customer'}</div>
+    <datalist id="g-groups">${groups.map(g=>`<option value="${esc(g)}">`).join('')}</datalist>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px">
+      ${gField('first_name','First name',c.first_name)}${gField('last_name','Last name',c.last_name)}${gField('organization','Company / store',c.organization)}
+      ${gField('mobile','Mobile',c.mobile)}${gField('phone','Other phone',c.phone)}${gField('email','Email',c.email)}
+      ${gField('address1','Address',c.address1)}${gField('address2','Apt / suite',c.address2)}${gField('city','City',c.city)}
+      ${gField('state','State',c.state)}${gField('zip','Zip',c.zip)}${gField('group_name','Group',c.group_name,{list:'g-groups'})}
+      ${gField('tax_class','Tax',c.tax_class,{select:Object.keys(G_TAX)})}${gField('order_source','Order source',c.order_source,{select:G_SOURCES})}${gField('referred_by','Referred by',c.referred_by)}
+      ${gField('notes','Notes',c.notes,{area:true,wide:true})}
+    </div>
+    <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+      <button class="btn btn-gold" onclick="gCustSave(false)">💾 Save</button>
+      ${c.id?`<a class="btn btn-ghost" href="${h('gticket','new-'+c.id)}">🧾 New ticket for this customer</a>`:''}
+      <a class="btn btn-ghost" href="${h('gcust')}">← Back to customers</a>
+    </div><div id="gc-msg" style="margin-top:8px"></div></div>
+    ${c.id?`${(gCust.made||[]).length?`<div class="card"><div class="card-label">Made from the new ticket screen</div>
+      ${gCust.made.map(t=>`<div style="padding:6px 0;border-top:1px solid var(--border)"><a href="${h('order',t.number)}"><b>${esc(t.number)}</b></a> · ${t.pieces} piece${t.pieces==1?'':'s'} · ${gMoney(t.total)} · ${gDate(t.created_at)}</div>`).join('')}</div>`:''}
+     <div class="card"><div class="card-label">RepairDesk tickets <span style="text-transform:none;font-weight:400">(from the backup — new ones show within the hour)</span></div>
+      ${(gCust.history||[]).length?gCust.history.map(t=>`<div style="padding:6px 0;border-top:1px solid var(--border)"><a href="${h('order',t.order_id)}"><b>${esc(t.order_id||'')}</b></a> · ${gDate(t.created_at)} · ${esc(t.total||'')}<div style="font-size:12.5px;color:var(--ink2)">${t.pieces.map(p=>esc(p.name)+(p.status?` <span style="color:var(--ink3)">(${esc(p.status)})</span>`:'')).join(', ')}</div></div>`).join(''):'<div class="empty">No RepairDesk tickets for this customer.</div>'}</div>`:''}`;
+}
+async function gCustSave(force){
+  const c=gCust.customer||{};
+  const row={id:c.id};
+  ['first_name','last_name','organization','mobile','phone','email','address1','address2','city','state','zip','group_name','tax_class','order_source','referred_by','notes']
+    .forEach(k=>{ const i=document.getElementById('gc-'+k); if(i) row[k]=i.value; });
+  const msg=document.getElementById('gc-msg');
+  try{
+    const r=await gCall('cust_save',{customer:row, force});
+    if(r.duplicate){
+      msg.innerHTML=`<div style="background:#fef3c7;border-radius:8px;padding:10px;font-size:13px">⚠️ This phone number already belongs to: ${r.duplicate.map(d=>`<a href="${h('gcust',d.id)}"><b>${esc(gName(d))}</b></a> (${esc(d.mobile||'')})`).join(', ')}.
+        <button class="btn btn-ghost" style="margin-left:6px" onclick="gCustSave(true)">Save anyway</button></div>`;
+      return;
+    }
+    toast('✅ Saved — in RepairDesk too');
+    if(!c.id && r.customer){
+      if(gT && gT._returnTo){ const back=gT._returnTo; gT.customer=r.customer; gT._returnTo=null; location.hash=back; return; }
+      location.hash=h('gcust',r.customer.id); return;
+    }
+    gCust.customer={...c,...(r.customer||{})}; gCustDraw();
+  }catch(e){ msg.innerHTML=`<div style="color:var(--red)">${esc(e.message)}</div>`; }
+}
+
+// ---------------- Price list ----------------
+let gPriceQ='';
+async function renderGPricePage(){
+  if(!isOwner()) return gNoAccess();
+  document.getElementById('content').innerHTML=gHead('Price list','Services and piece types with their usual price, used to fill in new tickets. The price can still be changed on each ticket.')+'<div id="g-body"><div class="card"><div class="empty">Loading…</div></div></div>';
+  try{ await gLoadCatalog(true); gPriceDraw(); }catch(e){ document.getElementById('g-body').innerHTML=gErr(e); }
+}
+function gPriceDraw(){
+  const el=document.getElementById('g-body'); if(!el||!gCat) return;
+  const q=gPriceQ.toLowerCase();
+  const pcs=(gCat.pieces||[]).filter(p=>!q||p.name.toLowerCase().includes(q));
+  el.innerHTML=(!(gCat.services||[]).length&&!(gCat.pieces||[]).length?`<div class="card" style="border:2px solid var(--gold)"><div style="font-size:13px">Nothing here yet — press <b>Copy customers and price list</b> on the <a href="${h('gcust')}">Customers</a> page first.</div></div>`:'')+
+  `<div class="card"><div class="card-label">Services</div>
+    ${(gCat.services||[]).map(s=>`<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--border);${s.active?'':'opacity:.5'}">
+      <input value="${esc(s.name)}" style="flex:1;padding:7px" onchange="gCatSave('service',{id:${s.id},name:this.value,active:${s.active}})">
+      <span style="font-size:12px;color:var(--ink3);min-width:90px">${s.used?s.used+' pieces':''}</span>
+      <button class="btn btn-ghost" onclick="gCatSave('service',{id:${s.id},name:'${jsstr(s.name)}',active:${!s.active}})">${s.active?'Hide':'Show'}</button></div>`).join('')}
+    <div style="display:flex;gap:8px;margin-top:8px"><input id="g-new-svc" placeholder="New service" style="flex:1;padding:7px"><button class="btn btn-gold" onclick="const i=document.getElementById('g-new-svc');if(i.value.trim())gCatSave('service',{name:i.value})">+ Add</button></div></div>
+  <div class="card"><div class="card-label">Piece types and usual price</div>
+    <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap"><input placeholder="Search pieces" value="${esc(gPriceQ)}" oninput="gPriceQ=this.value;clearTimeout(_gQT);_gQT=setTimeout(()=>{gPriceDraw();const i=document.querySelector('#g-body input[placeholder=\\'Search pieces\\']');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},250)" style="flex:1;min-width:200px;padding:7px">
+      <input id="g-new-pc" placeholder="New piece type" style="flex:1;min-width:160px;padding:7px"><input id="g-new-pc-p" placeholder="Price" inputmode="decimal" style="width:90px;padding:7px">
+      <button class="btn btn-gold" onclick="const i=document.getElementById('g-new-pc');if(i.value.trim())gCatSave('piece',{name:i.value,default_price:document.getElementById('g-new-pc-p').value})">+ Add</button></div>
+    <div style="font-size:12px;color:var(--ink3);margin-bottom:4px">${pcs.length} piece types · the price shown is the usual price RepairDesk charged</div>
+    ${pcs.slice(0,300).map(p=>`<div style="display:flex;gap:8px;align-items:center;padding:5px 0;border-top:1px solid var(--border);${p.active?'':'opacity:.5'}">
+      <input value="${esc(p.name)}" style="flex:1;padding:6px" onchange="gCatSave('piece',{id:${p.id},name:this.value,default_price:'${p.default_price??''}',active:${p.active}})">
+      <span style="color:var(--ink3)">$</span><input value="${p.default_price??''}" inputmode="decimal" style="width:90px;padding:6px" onchange="gCatSave('piece',{id:${p.id},name:'${jsstr(p.name)}',default_price:this.value,active:${p.active}})">
+      <span style="font-size:12px;color:var(--ink3);min-width:60px">${p.used?p.used+'×':''}</span>
+      <button class="btn btn-ghost" onclick="gCatSave('piece',{id:${p.id},name:'${jsstr(p.name)}',default_price:'${p.default_price??''}',active:${!p.active}})">${p.active?'Hide':'Show'}</button></div>`).join('')}
+    ${pcs.length>300?`<div class="empty">Showing 300 — search to find others.</div>`:''}</div>`;
+}
+async function gCatSave(kind,row){
+  try{ await gCall('catalog_save',{kind,row}); toast('✅ Saved'); await gLoadCatalog(true); gPriceDraw(); }
+  catch(e){ toast('❌ '+e.message); }
+}
+
+// ---------------- Tickets ----------------
+async function renderGTicketPage(param){
+  if(!isOwner()) return gNoAccess();
+  const el=document.getElementById('content');
+  if(param && /^new/.test(param)){
+    const cid=(param.match(/^new-(\d+)/)||[])[1];
+    if(!gT || gT._for!==param){ gT={_for:param, customer:null, order_source:'', tax_class:'', notes:'', due:'', pieces:[gNewPiece()], sig:null}; }
+    el.innerHTML=gHead('New ticket','Saved into RepairDesk with the next T-number — exactly as if it was made there.')+'<div id="g-body"><div class="card"><div class="empty">Loading…</div></div></div>';
+    try{
+      await gLoadCatalog();
+      if(cid && (!gT.customer || String(gT.customer.id)!==cid)){ const r=await gCall('cust_get',{id:cid}); gT.customer=r.customer; }
+      if(gT.customer){ if(!gT.order_source) gT.order_source=gT.customer.order_source||''; if(!gT.tax_class) gT.tax_class=gT.customer.tax_class||'NY Sales Tax'; }
+      gTDraw();
+    }catch(e){ document.getElementById('g-body').innerHTML=gErr(e); }
+    return;
+  }
+  el.innerHTML=gHead('Tickets','New tickets are saved into RepairDesk with the next T-number. This list shows the ones made from this screen.')+'<div id="g-body"><div class="card"><div class="empty">Loading…</div></div></div>';
+  try{
+    gTkList=(await gCall('tickets_list')).rows||[];
+    document.getElementById('g-body').innerHTML=`<div class="card"><a class="btn btn-gold" href="${h('gticket','new')}">+ New ticket</a></div>
+      <div class="card"><div class="card-label">Made from this screen (${gTkList.length})</div>
+      ${gTkList.length?`<div style="overflow-x:auto"><table style="width:100%"><thead><tr><th>Ticket</th><th>Customer</th><th>Pieces</th><th>Total</th><th>Created</th></tr></thead><tbody>
+        ${gTkList.map(t=>`<tr style="cursor:pointer" onclick="location.hash='${h('order',t.number)}'"><td><b>${esc(t.number)}</b></td><td>${esc(gName(t.g_customers))}</td><td>${t.pieces||''}</td><td>${gMoney(t.total)}</td><td>${gDate(t.created_at)} ${esc(t.created_by||'')}</td></tr>`).join('')}
+      </tbody></table></div>`:'<div class="empty">None yet — press “New ticket”.</div>'}</div>`;
+  }catch(e){ document.getElementById('g-body').innerHTML=gErr(e); }
+}
+function gNewPiece(){ return {name:'', services:[], price:'', box:'', notes:'', photos:[]}; }
+function gTTotals(){
+  const sub=gT.pieces.reduce((a,p)=>a+(parseFloat(p.price)||0),0);
+  const rate=G_TAX[gT.tax_class]!=null?G_TAX[gT.tax_class]:0;
+  const tax=Math.round(sub*rate)/100;
+  return {sub, rate, tax, total:sub+tax};
+}
+function gTDraw(){
+  const el=document.getElementById('g-body'); if(!el||!gT) return;
+  const svcs=((gCat&&gCat.services)||[]).filter(s=>s.active);
+  const pcs=((gCat&&gCat.pieces)||[]).filter(p=>p.active);
+  const c=gT.customer;
+  el.innerHTML=`<datalist id="g-pieces">${pcs.map(p=>`<option value="${esc(p.name)}">`).join('')}</datalist>
+  <datalist id="g-boxes">${G_BOXES.map(b=>`<option value="${b}">`).join('')}</datalist>
+  <div class="card"><div class="card-label">1 · Customer</div>
+    ${c?`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><div style="flex:1"><b style="font-size:16px">${esc(gName(c))}</b>${c.organization&&gName(c)!==c.organization?' · '+esc(c.organization):''}
+        <div style="font-size:13px;color:var(--ink2)">${esc(c.mobile||c.phone||'')} ${c.city?'· '+esc(c.city):''} ${c.group_name?'· '+esc(c.group_name):''}</div></div>
+        <button class="btn btn-ghost" onclick="gT.customer=null;gTDraw()">Change</button></div>`
+     :`<div style="display:flex;gap:8px;flex-wrap:wrap"><input id="gt-cq" placeholder="Search customer — name, phone, company" style="flex:1;min-width:220px;padding:10px;font-size:15px" oninput="gTCustSoon(this.value)" autocomplete="off">
+        <button class="btn btn-ghost" onclick="gT._returnTo=location.hash;location.hash='${h('gcust','new')}'">+ New customer</button></div>
+       <div id="gt-cres" style="margin-top:6px"></div>`}
+  </div>
+  <div class="card"><div class="card-label">2 · Order details</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px">
+      <label style="font-size:12px;color:var(--ink3);font-weight:700">Order source<select style="width:100%;padding:8px" onchange="gT.order_source=this.value"><option value="">—</option>${G_SOURCES.map(o=>`<option ${o===gT.order_source?'selected':''}>${o}</option>`).join('')}</select></label>
+      <label style="font-size:12px;color:var(--ink3);font-weight:700">Due date (optional)<input type="date" value="${esc(gT.due)}" style="width:100%;padding:7px" onchange="gT.due=this.value"></label>
+      <label style="font-size:12px;color:var(--ink3);font-weight:700">Tax<select style="width:100%;padding:8px" onchange="gT.tax_class=this.value;gTTotalsDraw()">${Object.keys(G_TAX).map(o=>`<option ${o===(gT.tax_class||'NY Sales Tax')?'selected':''}>${o}</option>`).join('')}</select></label>
+    </div></div>
+  <div class="card"><div class="card-label">3 · Pieces (${gT.pieces.length})</div>
+    ${gT.pieces.map((p,i)=>`<div style="border:1px solid var(--border);border-radius:12px;padding:10px;margin-bottom:10px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+        <label style="flex:2;min-width:200px;font-size:12px;color:var(--ink3);font-weight:700">Piece ${i+1}<input list="g-pieces" value="${esc(p.name)}" placeholder="e.g. Candelabra 8 Lights" style="width:100%;padding:8px;font-size:15px" oninput="gT.pieces[${i}].name=this.value" onchange="gTPieceType(${i},this.value)"></label>
+        <label style="width:110px;font-size:12px;color:var(--ink3);font-weight:700">Price $<input id="gt-price-${i}" value="${esc(p.price)}" inputmode="decimal" style="width:100%;padding:8px;font-size:15px" oninput="gT.pieces[${i}].price=this.value;gTTotalsDraw()"></label>
+        <label style="width:90px;font-size:12px;color:var(--ink3);font-weight:700">Box<input list="g-boxes" value="${esc(p.box)}" placeholder="1/3" style="width:100%;padding:8px" oninput="gT.pieces[${i}].box=this.value"></label>
+        ${gT.pieces.length>1?`<button class="btn btn-ghost" title="Remove this piece" onclick="gT.pieces.splice(${i},1);gTDraw()">✕</button>`:''}
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${svcs.map(s=>{ const on=p.services.includes(s.name); return `<button class="btn ${on?'btn-gold':'btn-ghost'}" style="padding:5px 10px;font-size:13px" onclick="gTSvc(${i},'${jsstr(s.name)}')">${on?'✓ ':''}${esc(s.name)}</button>`; }).join('')}</div>
+      <input value="${esc(p.notes)}" placeholder="Notes for this piece (condition, damage, special requests)" style="width:100%;padding:8px;margin-top:8px" oninput="gT.pieces[${i}].notes=this.value">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px">
+        ${p.photos.map((ph,k)=>`<div style="position:relative"><img src="${ph}" style="width:64px;height:64px;object-fit:cover;border-radius:8px"><button onclick="gT.pieces[${i}].photos.splice(${k},1);gTDraw()" style="position:absolute;top:-6px;right:-6px;border:none;background:var(--red);color:#fff;border-radius:50%;width:20px;height:20px;font-size:11px;cursor:pointer">✕</button></div>`).join('')}
+        <label class="btn btn-ghost" style="cursor:pointer">📷 Before photos<input type="file" accept="image/*" capture="environment" multiple style="display:none" onchange="gTPhotos(${i},this.files);this.value=''"></label>
+      </div></div>`).join('')}
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-ghost" onclick="gT.pieces.push(gNewPiece());gTDraw()">+ Add piece</button>
+      ${gT.pieces.length&&gT.pieces[gT.pieces.length-1].name?`<button class="btn btn-ghost" onclick="const l=gT.pieces[gT.pieces.length-1];gT.pieces.push({...gNewPiece(),name:l.name,price:l.price,services:[...l.services]});gTDraw()">+ Same as last piece</button>`:''}</div>
+    <div id="gt-totals" style="margin-top:10px"></div></div>
+  <div class="card"><div class="card-label">4 · Notes</div><textarea rows="2" style="width:100%;padding:8px" placeholder="Notes for the whole ticket" oninput="gT.notes=this.value">${esc(gT.notes)}</textarea></div>
+  <div class="card"><div class="card-label">5 · Customer signature</div>
+    <canvas id="gt-sig" style="width:100%;max-width:520px;height:160px;border:1px dashed var(--ink3);border-radius:10px;touch-action:none;background:#fff;display:block"></canvas>
+    <button class="btn btn-ghost" style="margin-top:6px" onclick="gT.sig=null;gSigInit()">Clear signature</button></div>
+  <div class="card"><button class="btn btn-gold" style="width:100%;padding:14px;font-size:16px" onclick="gTSave(this)">💾 Save ticket into RepairDesk</button>
+    <div style="font-size:12px;color:var(--ink3);margin-top:6px;text-align:center">RepairDesk gives it the next T-number. Status starts as New.</div></div>`;
+  gTTotalsDraw(); gSigInit();
+  if(!c){ const i=document.getElementById('gt-cq'); if(i) i.focus(); }
+}
+function gTTotalsDraw(){
+  const el=document.getElementById('gt-totals'); if(!el) return;
+  const t=gTTotals();
+  el.innerHTML=`<div style="text-align:right;font-size:14px;line-height:1.7">Subtotal <b>${gMoney(t.sub)}</b><br>Tax (${t.rate}%) <b>${gMoney(t.tax)}</b><br><span style="font-size:17px">Total <b>${gMoney(t.total)}</b></span></div>`;
+}
+function gTPieceType(i,v){
+  const pt=((gCat&&gCat.pieces)||[]).find(p=>p.name.toLowerCase()===String(v).trim().toLowerCase());
+  if(pt && (gT.pieces[i].price===''||gT.pieces[i].price==null) && pt.default_price!=null){
+    gT.pieces[i].price=String(pt.default_price);
+    const pi=document.getElementById('gt-price-'+i); if(pi) pi.value=gT.pieces[i].price;
+    gTTotalsDraw();
+  }
+}
+function gTSvc(i,name){
+  const s=gT.pieces[i].services, k=s.indexOf(name);
+  if(k>=0) s.splice(k,1); else s.push(name);
+  gTDraw();
+}
+let _gTC=null;
+function gTCustSoon(v){ clearTimeout(_gTC); _gTC=setTimeout(async()=>{
+  const el=document.getElementById('gt-cres'); if(!el) return;
+  if(!v.trim()){ el.innerHTML=''; return; }
+  try{
+    const r=await gCall('cust_search',{q:v});
+    const cur=document.getElementById('gt-cq'); if(!cur||cur.value!==v) return;
+    window._gTCRows=r.rows||[];
+    el.innerHTML=window._gTCRows.length?window._gTCRows.slice(0,12).map((c,k)=>`<div style="padding:8px;border-top:1px solid var(--border);cursor:pointer" onclick="gTPickCust(${k})"><b>${esc(gName(c))}</b> <span style="color:var(--ink2);font-size:13px">${esc(c.mobile||c.phone||'')} ${c.city?'· '+esc(c.city):''} ${c.organization?'· '+esc(c.organization):''}</span></div>`).join('')
+      :'<div class="empty">No match — use “+ New customer”.</div>';
+  }catch(e){ el.innerHTML=`<div style="color:var(--red)">${esc(e.message)}</div>`; }
+},300); }
+async function gTPickCust(k){
+  const c=(window._gTCRows||[])[k]; if(!c) return;
+  try{ const r=await gCall('cust_get',{id:c.id}); gT.customer=r.customer; }catch(e){ gT.customer=c; }
+  gT.order_source=gT.customer.order_source||gT.order_source||'';
+  gT.tax_class=gT.customer.tax_class||gT.tax_class||'NY Sales Tax';
+  gTDraw();
+}
+async function gShrink(file){
+  const url=await new Promise((res,rej)=>{ const fr=new FileReader(); fr.onload=()=>res(fr.result); fr.onerror=rej; fr.readAsDataURL(file); });
+  const img=await new Promise((res,rej)=>{ const im=new Image(); im.onload=()=>res(im); im.onerror=rej; im.src=url; });
+  const max=1600, sc=Math.min(1,max/Math.max(img.width,img.height));
+  const cv=document.createElement('canvas'); cv.width=Math.round(img.width*sc); cv.height=Math.round(img.height*sc);
+  cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
+  return cv.toDataURL('image/jpeg',0.8);
+}
+async function gTPhotos(i,files){
+  for(const f of [...(files||[])].slice(0,20)){
+    try{ gT.pieces[i].photos.push(await gShrink(f)); }catch(e){ toast('❌ Couldn\'t read a photo'); }
+  }
+  gTDraw();
+}
+function gSigInit(){
+  const cv=document.getElementById('gt-sig'); if(!cv) return;
+  const r=cv.getBoundingClientRect(), dpr=window.devicePixelRatio||1;
+  cv.width=Math.max(1,Math.round(r.width*dpr)); cv.height=Math.max(1,Math.round(r.height*dpr));
+  const ctx=cv.getContext('2d'); ctx.scale(dpr,dpr); ctx.lineWidth=2.2; ctx.lineCap='round'; ctx.lineJoin='round'; ctx.strokeStyle='#111';
+  if(gT.sig){ const im=new Image(); im.onload=()=>ctx.drawImage(im,0,0,r.width,r.height); im.src=gT.sig; }
+  let down=false, last=null;
+  const pt=e=>{ const b=cv.getBoundingClientRect(); return [e.clientX-b.left, e.clientY-b.top]; };
+  cv.onpointerdown=e=>{ down=true; last=pt(e); cv.setPointerCapture(e.pointerId); };
+  cv.onpointermove=e=>{ if(!down) return; const p=pt(e); ctx.beginPath(); ctx.moveTo(last[0],last[1]); ctx.lineTo(p[0],p[1]); ctx.stroke(); last=p; };
+  cv.onpointerup=cv.onpointercancel=()=>{ if(!down) return; down=false; gT.sig=cv.toDataURL('image/png'); };
+}
+async function gTSave(btn){
+  if(!gT.customer){ toast('Pick a customer first'); return; }
+  const pieces=gT.pieces.filter(p=>p.name.trim());
+  if(!pieces.length){ toast('Add at least one piece'); return; }
+  const noPrice=pieces.filter(p=>p.price===''||isNaN(parseFloat(p.price)));
+  if(noPrice.length && !confirm(noPrice.length+' piece(s) have no price — save with $0?')) return;
+  btn.disabled=true;
+  try{
+    // photos go up first (into our own storage); RepairDesk then fetches its own copy
+    const total=pieces.reduce((a,p)=>a+p.photos.length,0); let n=0;
+    for(const p of pieces){
+      p._paths=p._paths||[];
+      n+=p._paths.length;
+      for(let k=p._paths.length;k<p.photos.length;k++){
+        btn.textContent=`Uploading photos… ${++n} of ${total}`;
+        const r=await gCall('photo_stage',{data:p.photos[k]});
+        p._paths.push(r.path);
+      }
+    }
+    btn.textContent='Saving into RepairDesk…';
+    const r=await gCall('ticket_create',{ticket:{customer_id:gT.customer.id, order_source:gT.order_source, tax_class:gT.tax_class||'NY Sales Tax', notes:gT.notes, due:gT.due, signature:gT.sig,
+      pieces:pieces.map(p=>({name:p.name, price:p.price, box:p.box, notes:p.notes, services:p.services, photos:p._paths||[]}))}});
+    toast(`✅ Saved as ${r.number} in RepairDesk`+((r.warnings||[]).length?` — check the ${r.warnings.join(' and ')} on it`:''));
+    gT=null;
+    location.hash=h('order',r.number);
+  }catch(e){ toast('❌ '+e.message); btn.disabled=false; btn.textContent='💾 Save ticket into RepairDesk'; }
+}
+
 </script>
 </body>
 </html>
