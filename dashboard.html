@@ -1408,7 +1408,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-16-n';
+const APP_VERSION='2026-12-16-p';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -11014,6 +11014,24 @@ async function renderOrderDetailPage(oid){
           ;
       })()}</div></div>`;
   }
+  // Estimate: pieces still waiting for the customer's yes
+  if(t && t.summary && isOwner()){
+    const est=(t.devices||[]).filter(d=>/^estimate$/i.test(String(d.status&&d.status.name||'').trim()));
+    if(est.length){
+      const sumE=est.reduce((a,d)=>a+(rdMoney(d.price)||0)+(rdMoney(d.gst)||0),0);
+      html+=`<div class="card" style="border:2px solid var(--gold)"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:flex-start">
+        <div><div class="card-label" style="margin:0">Estimate — waiting for the customer</div>
+          <div style="font-size:13.5px;margin-top:6px">${est.map(d=>esc(String((d.device&&d.device.name)||d.device_name||'').trim())+' <b>'+money(rdMoney(d.price)||0)+'</b>').join(' · ')}</div>
+          <div style="font-size:14px;margin-top:4px">Total with tax <b>${money(sumE)}</b></div></div>
+        <button class="btn btn-gold btn-sm" onclick="navigate('${h('greceipt','est-'+t.summary.id)}')">📨 Send estimate</button></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px">
+          <span style="font-size:13px">Customer said:</span>
+          <button class="btn btn-ghost btn-sm" style="color:var(--green);font-weight:700" onclick="gEstDecide(${t.summary.id},'approve','${jsstr(oid)}')">✅ Approved</button>
+          <span style="font-size:12px;color:var(--ink3)">→ move pieces to</span>
+          <select id="est-next" style="padding:5px"><option>New</option><option>Schedule Pickup Prepare Packaging</option><option>Cleaning</option></select>
+          <button class="btn btn-ghost btn-sm" style="color:var(--red)" onclick="gEstDecide(${t.summary.id},'decline','${jsstr(oid)}')">✖ Declined</button></div></div>`;
+    }
+  }
   // Money on this ticket: total, what's been paid (each payment), and what's still owed
   if(t && t.summary && canSeeMoney()){
     const sm=t.summary, iv=sm.invoice||{}, dep=sm.deposit_invoice||{};
@@ -12554,7 +12572,7 @@ async function renderGTicketPage(param){
       await gLoadCatalog();
       if(!gT || gT._for!==param){
         const r=await gCall('ticket_load',{id:rid}); const tk=r.ticket;
-        gT={_for:param, _edit:tk.rd_id, number:tk.number, removed:[], extras:tk.extras||[], customer:tk.customer, customer_name:tk.customer_name, tax_class:tk.tax_class, due:tk.due, order_source:'', notes:'', sig:null,
+        gT={_for:param, _edit:tk.rd_id, number:tk.number, removed:[], extras:tk.extras||[], invoiced:!!tk.invoiced, customer:tk.customer, customer_name:tk.customer_name, tax_class:tk.tax_class, due:tk.due, order_source:'', notes:'', sig:null,
           pieces:tk.pieces.map(x=>({line_id:x.line_id, name:x.name, services:x.services, price:x.price==null?'':String(+x.price), box:x.box, notes:x.notes, status:x.status, photo_count:x.photo_count, photos:[]}))};
         if(!gT.pieces.length) gT.pieces=[gNewPiece()];
       }
@@ -12633,6 +12651,7 @@ function gTDraw(){
   <div class="card"><div class="card-label">2 · Order details</div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px">
       ${gT._edit?'':`<label style="font-size:12px;color:var(--ink3);font-weight:700">Order source<select style="width:100%;padding:8px" onchange="gT.order_source=this.value"><option value="">—</option>${G_SOURCES.map(o=>`<option ${o===gT.order_source?'selected':''}>${o}</option>`).join('')}</select></label>`}
+      ${gT._edit?'':`<label style="display:flex;gap:8px;align-items:center;font-size:13.5px;font-weight:700;padding-top:14px"><input type="checkbox" ${gT.estimate?'checked':''} onchange="gT.estimate=this.checked;gTDraw()" style="width:18px;height:18px"> This is an estimate <span style="font-weight:400;color:var(--ink3)">(customer hasn't agreed yet)</span></label>`}
       <label style="font-size:12px;color:var(--ink3);font-weight:700">Due date (optional)<input type="date" value="${esc(gT.due)}" style="width:100%;padding:7px" onchange="gT.due=this.value"></label>
       <label style="font-size:12px;color:var(--ink3);font-weight:700">Tax<select style="width:100%;padding:8px" onchange="gT.tax_class=this.value;gTTotalsDraw()">${Object.keys(G_TAX).map(o=>`<option ${o===(gT.tax_class||'NY Sales Tax')?'selected':''}>${o}</option>`).join('')}</select></label>
     </div></div>
@@ -12656,14 +12675,15 @@ function gTDraw(){
     <div id="gt-totals" style="margin-top:10px"></div></div>
   ${gT._edit&&(gT.extras||[]).length?`<div class="card" style="border:2px solid var(--orange)"><div style="font-weight:800">⚠️ This ticket has extra charges: ${gT.extras.map(x=>esc(x.name)+' '+gMoney(+x.price||0)).join(', ')}</div>
     <div style="font-size:13px;margin-top:4px">RepairDesk's instructions don't say whether an edit keeps these, so to be safe this ticket can't be saved from here yet — please edit it in RepairDesk.</div></div>`
-  :gT._edit?`<div class="card"><button class="btn btn-gold" style="width:100%;padding:14px;font-size:16px" onclick="gTSaveEdit(this)">💾 Save changes into RepairDesk</button>
+  :gT._edit?`${gT.invoiced?`<div class="card" style="border:2px solid var(--orange)"><div style="font-size:13px">⚠️ <b>This ticket already has an invoice</b> (a payment was taken). RepairDesk does <b>not</b> update the invoice when the ticket changes — if you change prices or pieces, fix the invoice in RepairDesk too.</div></div>`:''}
+  <div class="card"><button class="btn btn-gold" style="width:100%;padding:14px;font-size:16px" onclick="gTSaveEdit(this)">💾 Save changes into RepairDesk</button>
     <div style="font-size:12px;color:var(--ink3);margin-top:6px;text-align:center">Each piece keeps its current status. A note “Edited in the Control Room” is added to the ticket.</div></div>`:`
   <div class="card"><div class="card-label">4 · Notes</div><textarea rows="2" style="width:100%;padding:8px" placeholder="Notes for the whole ticket" oninput="gT.notes=this.value">${esc(gT.notes)}</textarea></div>
   <div class="card"><div class="card-label">5 · Customer signature</div>
     <canvas id="gt-sig" style="width:100%;max-width:520px;height:160px;border:1px dashed var(--ink3);border-radius:10px;touch-action:none;background:#fff;display:block"></canvas>
     <button class="btn btn-ghost" style="margin-top:6px" onclick="gT.sig=null;gSigInit()">Clear signature</button></div>
-  <div class="card"><button class="btn btn-gold" style="width:100%;padding:14px;font-size:16px" onclick="gTSave(this)">💾 Save ticket into RepairDesk</button>
-    <div style="font-size:12px;color:var(--ink3);margin-top:6px;text-align:center">RepairDesk gives it the next T-number. Status starts as New.</div></div>`}`;
+  <div class="card"><button class="btn btn-gold" style="width:100%;padding:14px;font-size:16px" onclick="gTSave(this)">💾 Save ${gT.estimate?'estimate':'ticket'} into RepairDesk</button>
+    <div style="font-size:12px;color:var(--ink3);margin-top:6px;text-align:center">RepairDesk gives it the next T-number. Status starts as ${gT.estimate?'<b>Estimate</b> — you can send it to the customer from the ticket page':'New'}.</div></div>`}`;
   gTTotalsDraw(); gSigInit();
   if(!c){ const i=document.getElementById('gt-cq'); if(i) i.focus(); }
 }
@@ -12750,7 +12770,7 @@ async function gTSave(btn){
       }
     }
     btn.textContent='Saving into RepairDesk…';
-    const r=await gCall('ticket_create',{ticket:{customer_id:gT.customer.id, order_source:gT.order_source, tax_class:gT.tax_class||'NY Sales Tax', notes:gT.notes, due:gT.due, signature:gT.sig,
+    const r=await gCall('ticket_create',{ticket:{estimate:!!gT.estimate, customer_id:gT.customer.id, order_source:gT.order_source, tax_class:gT.tax_class||'NY Sales Tax', notes:gT.notes, due:gT.due, signature:gT.sig,
       pieces:pieces.map(p=>({name:p.name, price:p.price, box:p.box, notes:p.notes, services:p.services, photos:p._paths||[]}))}});
     toast(`✅ Saved as ${r.number} in RepairDesk`+((r.warnings||[]).length?` — check the ${r.warnings.join(' and ')} on it`:''));
     gT=null;
@@ -12910,9 +12930,10 @@ let gR=null;
 async function renderGReceiptPage(param){
   if(!isOwner()) return gNoAccess();
   const el=document.getElementById('content');
-  el.innerHTML=`<div class="page-head"><div><div class="page-title">Receipt</div><div class="page-sub">Print it, or send it to the customer by text or email (sent from RepairDesk, and saved on the ticket).</div></div>
+  const kind=/^est-/.test(String(param))?'estimate':'receipt'; param=String(param).replace(/^est-/,'');
+  el.innerHTML=`<div class="page-head"><div><div class="page-title">${kind==='estimate'?'Estimate':'Receipt'}</div><div class="page-sub">Print it, or send it to the customer by text or email (sent from RepairDesk, and saved on the ticket).</div></div>
     <button class="btn btn-ghost btn-sm" onclick="if(history.length>1)history.back();else location.hash='${h('orders')}'">← Back</button></div><div id="g-body"><div class="card"><div class="empty">Making the receipt…</div></div></div>`;
-  try{ const r=await gCall('receipt',{id:param}); gR={...r, id:param, to_sms:r.mobile||'', to_email:r.email||'', msg:''}; gRDraw(); }
+  try{ const r=await gCall('receipt',{id:param, kind}); gR={...r, kind, id:param, to_sms:r.mobile||'', to_email:r.email||'', msg:''}; gRDraw(); }
   catch(e){ document.getElementById('g-body').innerHTML=gErr(e); }
 }
 function gRDraw(){
@@ -12924,22 +12945,34 @@ function gRDraw(){
       <div class="field" style="margin:0;min-width:200px"><label>Email to</label><input value="${esc(gR.to_email)}" oninput="gR.to_email=this.value" inputmode="email"></div>
       <button class="btn btn-ghost" onclick="gRSend('email',this)">✉️ Send email</button></div>
     <div id="gr-msg" style="font-size:13px;margin-top:8px">${gR.msg||''}</div></div>
-  <div class="card"><div class="card-label">Receipt</div><div style="background:#fff;border:1px solid var(--border);border-radius:10px;padding:16px">${gR.html}</div>
+  <div class="card"><div class="card-label">${gR.kind==='estimate'?'Estimate':'Receipt'}</div><div style="background:#fff;border:1px solid var(--border);border-radius:10px;padding:16px">${gR.html}</div>
     <div class="card-label" style="margin-top:14px">Text version</div><pre style="white-space:pre-wrap;font-family:inherit;font-size:13px;background:var(--surface2);border-radius:8px;padding:10px;margin:0">${esc(gR.sms)}</pre></div>`;
 }
 function gRPrint(){
   const w=window.open('','_blank'); if(!w){ toast('Allow pop-ups to print'); return; }
-  w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Receipt '+esc(gR.number)+'</title><style>@media print{@page{margin:12mm}}body{margin:20px}</style></head><body>'+gR.html+'</body></html>');
+  w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>'+(gR.kind==='estimate'?'Estimate ':'Receipt ')+esc(gR.number)+'</title><style>@media print{@page{margin:12mm}}body{margin:20px}</style></head><body>'+gR.html+'</body></html>');
   w.document.close(); w.focus(); setTimeout(()=>{ try{ w.print(); }catch(e){} },300);
 }
 async function gRSend(via,btn){
   const to=via==='email'?gR.to_email:gR.to_sms;
   if(!String(to||'').trim()){ toast(via==='email'?'Enter an email address':'Enter a mobile number'); return; }
-  if(!confirm('Send the receipt for '+gR.number+' by '+(via==='email'?'email to ':'text to ')+to+'?')) return;
+  if(!confirm('Send the '+gR.kind+' for '+gR.number+' by '+(via==='email'?'email to ':'text to ')+to+'?')) return;
   btn.disabled=true;
-  try{ await gCall('receipt_send',{id:gR.id, via, to}); gR.msg=`<span style="color:var(--green);font-weight:700">✅ Sent by ${via==='email'?'email':'text'} to ${esc(to)}</span> — it's saved on the ticket in RepairDesk.`; }
+  try{ await gCall('receipt_send',{id:gR.id, via, to, kind:gR.kind}); gR.msg=`<span style="color:var(--green);font-weight:700">✅ Sent by ${via==='email'?'email':'text'} to ${esc(to)}</span> — it's saved on the ticket in RepairDesk.`; }
   catch(e){ gR.msg=`<span style="color:var(--red)">❌ ${esc(e.message)}</span>`; }
   btn.disabled=false; gRDraw();
+}
+
+// ---------------- Estimate approved / declined ----------------
+async function gEstDecide(id, decision, num){
+  const sel=document.getElementById('est-next'); const status=sel?sel.value:'New';
+  if(!confirm(decision==='decline'?'Mark the estimate on '+num+' as DECLINED?':'Mark the estimate on '+num+' as APPROVED and move its pieces to "'+status+'"?')) return;
+  try{
+    const r=await gCall('estimate_decide',{id, decision, status});
+    toast(r.ok?(decision==='decline'?'Estimate declined':'✅ Approved — '+r.moved+' piece(s) moved to '+r.to):'⚠️ Some pieces didn\'t move: '+(r.failed||[]).join(', '));
+    try{ delete _orderDetailCache[num]; }catch(e){}
+    renderOrderDetailPage(num);
+  }catch(e){ toast('❌ '+e.message); }
 }
 
 </script>
