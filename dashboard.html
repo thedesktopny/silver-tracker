@@ -1408,7 +1408,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-16-j';
+const APP_VERSION='2026-12-16-l';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -4233,14 +4233,20 @@ async function priceCheck(){
 
     const post=(path,rows,prefer)=>sb(path,{method:'POST',headers:{'Prefer':prefer||'resolution=ignore-duplicates,return=minimal'},body:JSON.stringify(rows)});
     for(let i=0;i<newAgreed.length;i+=500) await post('price_agreed?on_conflict=line_key', newAgreed.slice(i,i+500));
-    if(changes.length) await post('price_changes?on_conflict=change_key', changes);
+    // Only changes this screen actually added count for the pop-up — if another open screen
+    // already flagged the same change, it's not announced again.
+    let added=0;
+    if(changes.length){
+      try{ const r=await post('price_changes?on_conflict=change_key', changes, 'resolution=ignore-duplicates,return=representation');
+        const got=r&&r.ok?await r.json():[]; added=Array.isArray(got)?got.length:0; }catch(e){ added=0; }
+    }
     const close=(ids,status,by)=>ids.length?sb('price_changes?id=in.('+ids.join(',')+')',{method:'PATCH',headers:{'Prefer':'return=minimal'},
       body:JSON.stringify({status, resolved_at:now, resolved_by:by})}):null;
     await close([...new Set(restoredIds)],'restored','RepairDesk is back to the agreed price');
     await close([...new Set(supersededIds)],'superseded','changed again');
     _priceLastCheck=now;
     await priceLoadOpen();
-    if(changes.length && canSeePrices()) toast('💲 '+changes.length+' price'+(changes.length>1?'s':'')+' changed in RepairDesk — see Needs Attention');
+    if(added && canSeePrices()) toast('💲 '+added+' price'+(added>1?'s':'')+' changed in RepairDesk — see Needs Attention');
     try{ renderSidebar(); }catch(e){}
     if(currentRoute()==='attention') renderAttentionPage();
   }catch(e){ console.warn('price check', e); }
@@ -12349,7 +12355,8 @@ async function gCall(op, params){
 }
 function gHead(title, sub){
   return `<div class="page-head"><div><div class="page-title">${title} <span style="font-size:11px;font-weight:800;background:#dbeafe;color:#1e40af;border-radius:6px;padding:2px 7px;vertical-align:middle">NEW</span></div>
-    <div class="page-sub">${sub}</div></div></div>
+    <div class="page-sub">${sub}</div></div>
+    <button class="btn btn-ghost btn-sm" onclick="if(history.length>1)history.back();else location.hash='${h('orders')}'">← Back</button></div>
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">
       <a class="btn ${currentRoute()==='gcust'?'btn-gold':'btn-ghost'}" href="${h('gcust')}">👤 Customers</a>
       <a class="btn ${currentRoute()==='gticket'?'btn-gold':'btn-ghost'}" href="${h('gticket')}">🧾 Tickets</a>
@@ -12749,6 +12756,16 @@ async function gTSaveEdit(btn){
       pieces:pieces.map(p=>({line_id:p.line_id||null, name:p.name, price:p.price, box:p.box, notes:p.notes, services:p.services, photos:p._paths||[]}))}});
     toast(`✅ ${r.number} updated in RepairDesk`+((r.warnings||[]).length?` — check the ${r.warnings.join(', ')}`:''));
     try{ delete _orderDetailCache[r.number]; }catch(e){}
+    // A price changed here is on purpose — make it the agreed price so the price watch doesn't flag it
+    try{
+      const now=new Date().toISOString(), lines=pieces.filter(p=>p.line_id);
+      if(lines.length){
+        await sb('price_agreed?on_conflict=line_key',{method:'POST',headers:{'Prefer':'resolution=merge-duplicates,return=minimal'},
+          body:JSON.stringify(lines.map(p=>({line_key:r.number+'|'+p.line_id, order_id:r.number, item_name:p.name, price:Math.round((parseFloat(p.price)||0)*100)/100, updated_at:now, set_by:'edited in the Control Room by '+meName()})))});
+        await sb('price_changes?status=eq.open&line_key=in.('+lines.map(p=>'"'+r.number+'|'+p.line_id+'"').join(',')+')',{method:'PATCH',headers:{'Prefer':'return=minimal'},
+          body:JSON.stringify({status:'accepted', resolved_at:now, resolved_by:'edited in the Control Room by '+meName()})});
+      }
+    }catch(e){}
     gT=null;
     location.hash=h('order',r.number);
   }catch(e){ toast('❌ '+e.message); btn.disabled=false; btn.textContent='💾 Save changes into RepairDesk'; }
