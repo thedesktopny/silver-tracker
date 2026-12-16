@@ -1408,7 +1408,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-16-e';
+const APP_VERSION='2026-12-16-f';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -8164,6 +8164,21 @@ async function rmDelete(id){
 // charge, link, void and refund in card_charges.
 let bcPin='', bcTerminals=null, bcLog=null, bcBusy='', bcResult=null, bcConn=null;
 let bcF={amount:'', desc:'', order:'', how:'terminal', terminal:'', manual:false, phone:'', email:'', name:'', send:true};
+// "Type a card": BlockChyp's own secure card box sits in our page. The card number goes straight
+// to BlockChyp (we never see it) and comes back as a one-time code that we then charge.
+// This key only works from our own website, so it is safe to have here.
+const BC_TOKEN_KEY='S1U3VUVCUURJN000VERCTFlHSEFSRjRFNzQ6S0xGVUJCWVpXV0pHTkVBNFhSUlU1MjZaQjQ';
+let bcTokLoad=null;
+function bcLoadTokenizer(){
+  if(window.tokenizer) return Promise.resolve();
+  if(!bcTokLoad) bcTokLoad=new Promise((res,rej)=>{ const sc=document.createElement('script'); sc.src='https://api.blockchyp.com/static/js/blockchyp-tokenizer-all.min.js'; sc.onload=res; sc.onerror=()=>{ bcTokLoad=null; rej(new Error('Couldn\'t load BlockChyp\'s card box')); }; document.head.appendChild(sc); });
+  return bcTokLoad;
+}
+async function bcMountCard(){
+  const slot=document.getElementById('bc-card-slot'); if(!slot) return;
+  try{ await bcLoadTokenizer(); if(!document.getElementById('bc-card-slot')) return; tokenizer.render(BC_TOKEN_KEY,false,'bc-card-slot',{postalCode:true}); }
+  catch(e){ slot.innerHTML='<div style="color:var(--red);font-size:13px">'+esc(e.message)+'</div>'; }
+}
 try{ const t=localStorage.getItem('glint_bc_terminal'); if(t) bcF.terminal=t; }catch(e){}
 async function bcCall(op, params){
   if(!bcPin){ const ok=await bcAskPin(); if(!ok) throw new Error('PIN needed'); }
@@ -8248,7 +8263,7 @@ function bcDraw(){
         <div class="field" style="flex:2;min-width:180px;margin:0"><label>What for</label><input value="${esc(bcF.desc)}" oninput="bcF.desc=this.value" placeholder="e.g. Balance on lacquer job"></div>
         <div class="field" style="flex:1;min-width:110px;margin:0"><label>Ticket # (optional)</label><input value="${esc(bcF.order)}" oninput="bcF.order=this.value" placeholder="1625"></div>
       </div>
-      <div class="seg" style="margin:12px 0 8px"><button class="${bcF.how==='terminal'?'on':''}" onclick="bcF.how='terminal';bcDraw()">💳 On a terminal</button><button class="${bcF.how==='link'?'on':''}" onclick="bcF.how='link';bcDraw()">🔗 Send a payment link</button></div>
+      <div class="seg" style="margin:12px 0 8px"><button class="${bcF.how==='terminal'?'on':''}" onclick="bcF.how='terminal';bcDraw()">💳 On a terminal</button><button class="${bcF.how==='link'?'on':''}" onclick="bcF.how='link';bcDraw()">🔗 Send a payment link</button><button class="${bcF.how==='card'?'on':''}" onclick="bcF.how='card';bcDraw()">⌨️ Type a card</button></div>
       ${bcF.how==='terminal'?`
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
           <div class="field" style="min-width:200px;margin:0"><label>Terminal</label>${terms.length?`<select onchange="bcF.terminal=this.value;try{localStorage.setItem('glint_bc_terminal',this.value)}catch(e){};bcDraw()">${tOpt}</select>`:`<input value="${esc(bcF.terminal)}" oninput="bcF.terminal=this.value" placeholder="Terminal name">`}</div>
@@ -8256,6 +8271,9 @@ function bcDraw(){
         </div>
         ${selT&&selT.cloudBased===false?'<div style="font-size:12px;color:var(--orange);margin-top:6px">⚠️ This terminal isn\'t set to cloud mode, so it may not answer from here. If the charge fails, turn on "Cloud Relay" for it in the BlockChyp dashboard.</div>':''}
         <div style="font-size:12px;color:var(--ink3);margin-top:6px">The terminal asks for the card; this page waits up to 2 minutes for it.</div>`
+      :bcF.how==='card'?`
+        <div style="border:1px solid var(--border);border-radius:10px;padding:10px;background:#fff;max-width:620px"><div id="bc-card-slot" style="min-height:40px"><div style="font-size:12px;color:var(--ink3)">Loading the secure card box…</div></div></div>
+        <div style="font-size:12px;color:var(--ink3);margin-top:6px">🔒 Card number, expiry, CVV and zip are typed into BlockChyp's own secure box — they go straight to BlockChyp and never through the Control Room. Only the last 4 digits come back.</div>`
       :`
         <div style="display:flex;gap:10px;flex-wrap:wrap">
           <div class="field" style="flex:1;min-width:150px;margin:0"><label>Customer name</label><input value="${esc(bcF.name)}" oninput="bcF.name=this.value"></div>
@@ -8264,11 +8282,12 @@ function bcDraw(){
         </div>
         <label style="display:flex;gap:7px;align-items:center;font-size:13px;margin-top:8px"><input type="checkbox" ${bcF.send?'checked':''} onchange="bcF.send=this.checked"> BlockChyp sends the link to the customer (text / email). Untick to just get the link and send it yourself.</label>`}
       <div id="bc-err" style="color:var(--red);font-size:12.5px;min-height:16px;margin-top:8px"></div>
-      <button class="btn btn-gold" ${bcBusy?'disabled':''} onclick="bcCharge()">${bcBusy?esc(bcBusy):(bcF.how==='terminal'?'Charge card':'Create payment link')}</button>
+      <button class="btn btn-gold" ${bcBusy?'disabled':''} onclick="bcCharge()">${bcBusy?esc(bcBusy):(bcF.how==='link'?'Create payment link':'Charge card')}</button>
     </div>
     ${res?bcResultHtml(res):''}
     ${bcLogHtml()}
     ${bcAllHtml()}`;
+  if(bcF.how==='card' && !bcBusy) bcMountCard();
 }
 function bcResultHtml(r){
   const d=r.data||{};
@@ -8290,7 +8309,20 @@ async function bcCharge(){
   const amt=parseFloat(String(bcF.amount).replace(/[^0-9.]/g,''));
   if(!(amt>0)){ err.textContent='Enter the amount'; return; }
   const order=String(bcF.order||'').replace(/\D/g,'')?'T-'+String(bcF.order).replace(/\D/g,''):'';
-  if(bcF.how==='terminal'){
+  if(bcF.how==='card'){
+    if(!window.tokenizer){ err.textContent='The card box hasn\'t loaded yet'; return; }
+    if(!confirm('Charge '+money(amt)+' to the card typed in?')) return;
+    // first BlockChyp turns the typed card into a one-time code (the page can't see the card itself)
+    let tok=null;
+    try{ const t=await tokenizer.tokenize(BC_TOKEN_KEY,{test:false}); tok=t&&t.data; }
+    catch(e){ tok={error:(e&&e.response&&e.response.data&&(e.response.data.error||e.response.data.responseDescription))||e.message||String(e)}; }
+    if(!tok||!tok.token){ err.textContent='Card not accepted: '+((tok&&(tok.error||tok.responseDescription))||'check the number, expiry, CVV and zip'); return; }
+    bcBusy='Charging the card…'; bcDraw();
+    try{
+      const j=await bcCall('charge',{token:tok.token, amount:amt.toFixed(2), description:bcF.desc||undefined, orderRef:order||undefined, transactionRef:'glint-'+Date.now()});
+      bcResult={kind:'charge', amount:amt, data:j.data, raw:j.raw};
+    }catch(e){ bcResult={kind:'charge', amount:amt, data:{approved:false, error:e.message||String(e)}}; }
+  }else if(bcF.how==='terminal'){
     if(!bcF.terminal){ err.textContent='Choose the terminal'; return; }
     if(!confirm('Charge '+money(amt)+' on terminal "'+bcF.terminal+'"?'+(bcF.manual?'\n\nYou\'ll type the card number on the terminal.':''))) return;
     bcBusy='Waiting for the card on the terminal…'; bcDraw();
@@ -8350,7 +8382,7 @@ async function bcCheckLinks(){
   const todo=bcLog.filter(x=>x.kind==='link' && x.approved && x.link_code && !(bcLinkSt[x.link_code]&&bcLinkSt[x.link_code].paid) && Date.parse(x.created_at)>monthAgo).slice(0,15);
   for(const x of todo){ await bcLinkStatus(x.link_code,true); }
   bcLinkBusy=false;
-  if(currentRoute()==='payments') bcDraw();
+  if(currentRoute()==='payments' && bcF.how!=='card') bcDraw();
   clearTimeout(bcLinkTimer);
   if(currentRoute()==='payments' && bcLog.some(x=>x.kind==='link'&&x.approved&&x.link_code&&!(bcLinkSt[x.link_code]&&bcLinkSt[x.link_code].paid)&&Date.parse(x.created_at)>monthAgo))
     bcLinkTimer=setTimeout(bcCheckLinks,60000);
