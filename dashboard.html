@@ -1187,7 +1187,7 @@ function isOwner(){ return myLevel()==='owner'; }
 // bills repairs onto invoices sees them, without seeing KPIs or any other money.
 let _moneyScope=null;
 function canSeeMoney(){ return isOwner() || (_moneyScope==='repairs' && !!(me && me.repair_costs)); }
-const MANAGER_HIDDEN=['kpi','inventory','costs','ask','workers','settings','stores','payments','roadmap','gcust','gticket','gprice'];
+const MANAGER_HIDDEN=['kpi','inventory','costs','ask','workers','settings','stores','payments','roadmap','gcust','gticket','gprice','gpay'];
 const STAFF_PAGES=['orders','order','item','pipeline','inbox','priority','hold','boxes','photofind'];
 function canOpen(route){
   const lv=myLevel();
@@ -1389,7 +1389,7 @@ function navigate(hash){
 function currentRoute(){ return (location.hash.replace(/^#\/?/,'').split('/')[0])||'live'; }
 function currentParam(){ const p=location.hash.replace(/^#\/?/,'').split('/')[1]; return p?decodeURIComponent(p):null; }
 
-const ROUTE_LABELS={gcust:'Customers (new)',gticket:'Tickets (new)',gprice:'Price list (new)',leads:'Leads & Calls',live:'Live',pipeline:'Pipeline',repairs:'Repairs',kpi:'Weekly KPIs',inventory:'Inventory Costs',inbox:'Inbox',boxes:'Boxes',priority:'What to Work On',costs:'Costs',photofind:'Find by Photo',hold:'On Hold',ask:'Ask Glint',attention:'Needs Attention',timeline:'Day Timeline',production:'Production',print:'Print Labels',reports:'Reports',insights:'Insights',orders:'Orders',history:'History',workers:'Workers',labels:'Labels',settings:'Settings',item:'Item',order:'Order',worker:'Worker',stat:'Live'};
+const ROUTE_LABELS={gpay:'Take payment',gcust:'Customers (new)',gticket:'Tickets (new)',gprice:'Price list (new)',leads:'Leads & Calls',live:'Live',pipeline:'Pipeline',repairs:'Repairs',kpi:'Weekly KPIs',inventory:'Inventory Costs',inbox:'Inbox',boxes:'Boxes',priority:'What to Work On',costs:'Costs',photofind:'Find by Photo',hold:'On Hold',ask:'Ask Glint',attention:'Needs Attention',timeline:'Day Timeline',production:'Production',print:'Print Labels',reports:'Reports',insights:'Insights',orders:'Orders',history:'History',workers:'Workers',labels:'Labels',settings:'Settings',item:'Item',order:'Order',worker:'Worker',stat:'Live'};
 
 function renderBreadcrumb(){
   const route=currentRoute(), param=currentParam();
@@ -1408,7 +1408,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-16-i';
+const APP_VERSION='2026-12-16-j';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -1471,6 +1471,7 @@ const ROUTE_RENDERERS={
   gcust: renderGCustPage,
   gticket: renderGTicketPage,
   gprice: renderGPricePage,
+  gpay: renderGPayPage,
   timeline: renderTimelinePage,
   production: renderProductionPage,
   costs: renderCostsPage,
@@ -8186,6 +8187,7 @@ async function bcMountCard(){
 }
 try{ const t=localStorage.getItem('glint_bc_terminal'); if(t) bcF.terminal=t; }catch(e){}
 async function bcCall(op, params){
+  if(!bcPin && typeof gPin==='string' && gPin) bcPin=gPin;   // one admin PIN for all admin pages
   if(!bcPin){ const ok=await bcAskPin(); if(!ok) throw new Error('PIN needed'); }
   const r=await edgeCall({action:'blockchyp', op, params:params||{}, who:meName(), pin:bcPin});
   let j={}; try{ j=await r.json(); }catch(e){}
@@ -8307,6 +8309,7 @@ function bcResultHtml(r){
     <div style="font-size:18px;font-weight:800;color:${d.approved?'var(--green)':'var(--red)'}">${d.approved?'✅ Approved':'❌ Not approved'} — ${money(+(d.authorizedAmount||r.amount||0))}</div>
     <div style="font-size:13px;margin-top:4px">${[d.paymentType, d.maskedPan, d.entryMethod?'('+d.entryMethod+')':'', d.authCode?'auth '+d.authCode:''].filter(Boolean).map(esc).join(' ')}</div>
     <div style="font-size:12.5px;color:var(--ink3);margin-top:2px">${esc(d.responseDescription||d.error||r.raw||'')}${d.transactionId?' · transaction '+esc(d.transactionId):''}</div>
+    ${r.recorded?`<div style="font-size:13px;margin-top:4px">${r.recorded.ok?'✅ Recorded on '+esc(r.order||'')+'\'s invoice in RepairDesk':'⚠️ Not recorded on the invoice: '+esc(r.recorded.error||'')+' — add it in RepairDesk'}</div>`:''}
     ${d.approved&&d.transactionId?`<div style="display:flex;gap:8px;margin-top:8px"><button class="btn btn-ghost btn-sm" onclick="bcVoid('${jsstr(d.transactionId)}')">↩ Void (cancel it — same day)</button>
       <button class="btn btn-ghost btn-sm" onclick="bcRefund('${jsstr(d.transactionId)}',${+(d.authorizedAmount||r.amount||0)})">Refund…</button></div>`:''}</div>`;
 }
@@ -8326,7 +8329,7 @@ async function bcCharge(){
     bcBusy='Charging the card…'; bcDraw();
     try{
       const j=await bcCall('charge',{token:tok.token, amount:amt.toFixed(2), description:bcF.desc||undefined, orderRef:order||undefined, transactionRef:'glint-'+Date.now()});
-      bcResult={kind:'charge', amount:amt, data:j.data, raw:j.raw};
+      bcResult={kind:'charge', amount:amt, data:j.data, raw:j.raw, recorded:j.recorded, order};
     }catch(e){ bcResult={kind:'charge', amount:amt, data:{approved:false, error:e.message||String(e)}}; }
   }else if(bcF.how==='terminal'){
     if(!bcF.terminal){ err.textContent='Choose the terminal'; return; }
@@ -8334,7 +8337,7 @@ async function bcCharge(){
     bcBusy='Waiting for the card on the terminal…'; bcDraw();
     try{
       const j=await bcCall('charge',{terminalName:bcF.terminal, amount:amt.toFixed(2), description:bcF.desc||undefined, manualEntry:bcF.manual||undefined, orderRef:order||undefined, transactionRef:'glint-'+Date.now()});
-      bcResult={kind:'charge', amount:amt, data:j.data, raw:j.raw};
+      bcResult={kind:'charge', amount:amt, data:j.data, raw:j.raw, recorded:j.recorded, order};
     }catch(e){ bcResult={kind:'charge', amount:amt, data:{approved:false, error:e.message||String(e)}}; }
   } else {
     if(bcF.send && !bcF.phone && !bcF.email){ err.textContent='Enter a mobile or email to send it to — or untick "BlockChyp sends the link"'; return; }
@@ -10989,7 +10992,7 @@ async function renderOrderDetailPage(oid){
   }catch(e){}
 
   let html=`<div class="page-head"><div><div class="page-title">${esc(oid)}</div><div class="page-sub">${esc(customer||(t?getCustomerName(t):'—'))}</div></div>
-    <div style="display:flex;gap:6px;flex-wrap:wrap">${isOwner()&&t&&t.summary&&t.summary.id?`<button class="btn btn-gold btn-sm" onclick="navigate('${h('gticket','edit-'+t.summary.id)}')">✏️ Edit ticket</button>`:''}
+    <div style="display:flex;gap:6px;flex-wrap:wrap">${isOwner()&&t&&t.summary&&t.summary.id?`<button class="btn btn-gold btn-sm" onclick="navigate('${h('gpay',t.summary.id)}')">💵 Take payment</button><button class="btn btn-ghost btn-sm" onclick="navigate('${h('gticket','edit-'+t.summary.id)}')">✏️ Edit ticket</button>`:''}
     <button class="btn btn-ghost btn-sm" onclick="navigate('${h('orders')}')">← Back to Orders</button></div></div>`;
 
   if(t){
@@ -12329,13 +12332,14 @@ let gPin='', gCat=null, gStatus=null, gCustQ='', gCustRows=null, gCust=null, gT=
 const G_SOURCES=['WhatsApp','Phone','Email','Web'];
 const G_TAX={'NY Sales Tax':8.375,'Out Of State':0,'Tax Exempt':0};
 const G_BOXES=(()=>{ const o=[]; for(let a=1;a<=10;a++) for(let b=a;b<=10;b++) o.push(a+'/'+b); return o; })();
-const G_ROUTES=['gcust','gprice','gticket'];
+const G_ROUTES=['gcust','gprice','gticket','gpay'];
 window.addEventListener('hashchange',()=>{ if(!G_ROUTES.includes(currentRoute())) gPin=''; });
 
 async function gCall(op, params){
   if(!gPin){
-    const ok=await bcAskPin(); if(!ok) throw new Error('PIN needed');
-    gPin=bcPin; bcPin='';
+    // one admin PIN covers these pages and Card payments
+    if(!bcPin){ const ok=await bcAskPin(); if(!ok) throw new Error('PIN needed'); }
+    gPin=bcPin;
   }
   const r=await edgeCall({action:'g', op, params:params||{}, who:meName(), pin:gPin});
   let j={}; try{ j=await r.json(); }catch(e){}
@@ -12748,6 +12752,97 @@ async function gTSaveEdit(btn){
     gT=null;
     location.hash=h('order',r.number);
   }catch(e){ toast('❌ '+e.message); btn.disabled=false; btn.textContent='💾 Save changes into RepairDesk'; }
+}
+
+// ---------------- Take payment on a ticket ----------------
+// Card (terminal / typed / payment link) goes through BlockChyp and is recorded on the ticket's
+// RepairDesk invoice automatically. Cash, Zelle and check are recorded straight on the invoice.
+let gP=null;
+async function renderGPayPage(param){
+  if(!isOwner()) return gNoAccess();
+  const el=document.getElementById('content');
+  el.innerHTML=`<div class="page-head"><div><div class="page-title">Take payment</div><div class="page-sub">Recorded on the ticket's invoice in RepairDesk — the balance updates everywhere.</div></div>
+    <button class="btn btn-ghost btn-sm" onclick="history.back()">← Back</button></div><div id="g-body"><div class="card"><div class="empty">Loading the ticket…</div></div></div>`;
+  try{
+    const info=await gCall('pay_info',{id:param});
+    gP={rd:param, info, amount:info.due>0?info.due.toFixed(2):'', how:'terminal', notes:'', name:info.customer||'', phone:info.mobile||'', email:info.email||'', send:true, busy:'', result:null};
+    gPDraw();
+  }catch(e){ document.getElementById('g-body').innerHTML=gErr(e); }
+}
+function gPDraw(){
+  const el=document.getElementById('g-body'); if(!el||!gP) return;
+  const i=gP.info, how=gP.how, card=['terminal','card','link'].includes(how);
+  const seg=(k,l)=>`<button class="${how===k?'on':''}" onclick="gP.how='${k}';gPDraw()">${l}</button>`;
+  const res=gP.result;
+  el.innerHTML=`<div class="card"><div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-end">
+      <div style="flex:1;min-width:200px"><div style="font-size:22px;font-weight:800">${esc(i.number)}</div><div style="font-size:13px;color:var(--ink2)">${esc(i.customer)} ${i.mobile?'· '+esc(i.mobile):''}</div></div>
+      <div style="text-align:right;font-size:14px;line-height:1.7">Total <b>${gMoney(i.total)}</b><br>Paid <b>${gMoney(i.paid)}</b><br><span style="font-size:18px">Balance due <b style="color:${i.due>0.009?'var(--red)':'var(--green)'}">${gMoney(i.due)}</b></span></div></div>
+    ${(i.payments||[]).length?`<div style="margin-top:10px;font-size:12.5px;color:var(--ink2)">${i.payments.map(p=>`<div style="border-top:1px solid var(--border);padding:4px 0">${gMoney(p.amount)} · ${esc(p.method||'')} · ${gDate(p.date)}${p.notes?' · <span style="color:var(--ink3)">'+esc(p.notes)+'</span>':''}</div>`).join('')}</div>`:''}</div>
+  <div class="card"><div class="card-label">Payment</div>
+    <div class="field" style="max-width:200px"><label>Amount $</label><input inputmode="decimal" value="${esc(gP.amount)}" oninput="gP.amount=this.value" style="font-size:18px;font-weight:700"></div>
+    <div class="seg" style="margin:10px 0;flex-wrap:wrap">${seg('terminal','💳 Terminal')}${seg('card','⌨️ Type a card')}${seg('link','🔗 Payment link')}${seg('Cash','💵 Cash')}${seg('Zelle','Zelle')}${seg('Check','Check')}${seg('Other','Other')}</div>
+    ${how==='terminal'?`<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+        <div class="field" style="min-width:200px;margin:0"><label>Terminal</label><input value="${esc(bcF.terminal)}" oninput="bcF.terminal=this.value;try{localStorage.setItem('glint_bc_terminal',this.value)}catch(e){}" placeholder="Terminal name"></div>
+        <label style="display:flex;gap:7px;align-items:center;font-size:13px;padding-bottom:8px"><input type="checkbox" ${bcF.manual?'checked':''} onchange="bcF.manual=this.checked"> Card not here — type it <b>on the terminal</b></label></div>`
+    :how==='card'?`<div style="border:1px solid var(--border);border-radius:10px;padding:10px;background:#fff;max-width:620px"><div id="bc-card-slot" style="min-height:40px"><div style="font-size:12px;color:var(--ink3)">Loading the secure card box…</div></div>
+        <div id="bc-card-slot-error" style="display:none;color:var(--red);font-size:12.5px;margin-top:4px"></div></div>
+        <div style="font-size:12px;color:var(--ink3);margin-top:6px">🔒 Typed into BlockChyp's own secure box — never through the Control Room.</div>`
+    :how==='link'?`<div style="display:flex;gap:10px;flex-wrap:wrap">
+        <div class="field" style="flex:1;min-width:150px;margin:0"><label>Name</label><input value="${esc(gP.name)}" oninput="gP.name=this.value"></div>
+        <div class="field" style="flex:1;min-width:150px;margin:0"><label>Mobile</label><input value="${esc(gP.phone)}" oninput="gP.phone=this.value" inputmode="tel"></div>
+        <div class="field" style="flex:1;min-width:180px;margin:0"><label>Email</label><input value="${esc(gP.email)}" oninput="gP.email=this.value"></div></div>
+        <label style="display:flex;gap:7px;align-items:center;font-size:13px;margin-top:8px"><input type="checkbox" ${gP.send?'checked':''} onchange="gP.send=this.checked"> BlockChyp texts/emails the link to the customer</label>
+        <div style="font-size:12px;color:var(--ink3);margin-top:4px">When the customer pays, it's recorded on this ticket's invoice automatically (checked every 10 minutes).</div>`
+    :`<div class="field" style="max-width:420px"><label>Note (optional)</label><input value="${esc(gP.notes)}" oninput="gP.notes=this.value" placeholder="${how==='Check'?'Check number':how==='Zelle'?'Zelle reference / name':''}"></div>`}
+    <div id="gp-err" style="color:var(--red);font-size:12.5px;min-height:16px;margin-top:8px"></div>
+    <button class="btn btn-gold" ${gP.busy?'disabled':''} onclick="gPGo()">${gP.busy?esc(gP.busy):how==='link'?'Send payment link':card?'Charge card':'Record '+how+' payment'}</button></div>
+  ${res?`<div class="card" style="border-left:4px solid ${res.ok?'var(--green)':'var(--red)'}"><div style="font-weight:800;font-size:16px;color:${res.ok?'var(--green)':'var(--red)'}">${esc(res.title)}</div><div style="font-size:13px;margin-top:4px">${res.html||''}</div></div>`:''}`;
+  if(how==='card' && !gP.busy) bcMountCard();
+}
+async function gPGo(){
+  const err=document.getElementById('gp-err'); err.textContent='';
+  const amt=parseFloat(String(gP.amount).replace(/[^0-9.]/g,''));
+  if(!(amt>0)){ err.textContent='Enter the amount'; return; }
+  const num=gP.info.number, how=gP.how;
+  if(amt>gP.info.due+0.009 && gP.info.due>0 && !confirm(gMoney(amt)+' is more than the balance due ('+gMoney(gP.info.due)+'). Continue?')) return;
+  const recNote=r=>r&&r.recorded?(r.recorded.ok?(r.recorded.already?'Already on the invoice.':'✅ Recorded on '+esc(num)+'\'s invoice in RepairDesk.'):'⚠️ Charged, but not recorded on the invoice: '+esc(r.recorded.error||'')+' — add it in RepairDesk.'):'';
+  try{
+    if(how==='card'){
+      if(!window.tokenizer){ err.textContent='The card box hasn\'t loaded yet'; return; }
+      if(!confirm('Charge '+gMoney(amt)+' to the card typed in, for '+num+'?')) return;
+      let tok=null;
+      try{ const t=await tokenizer.tokenize(BC_TOKEN_KEY,{test:false}); tok=t&&t.data; }catch(e){ tok={error:e.message||String(e)}; }
+      if(!tok||!tok.token){ err.textContent='Card not accepted: '+((tok&&(tok.error||tok.responseDescription))||'check the card details'); return; }
+      gP.busy='Charging…'; gPDraw();
+      const j=await bcCall('charge',{token:tok.token, amount:amt.toFixed(2), description:'Ticket '+num, orderRef:num, transactionRef:'glint-'+Date.now()});
+      const d=j.data||{};
+      gP.result={ok:!!d.approved, title:(d.approved?'✅ Approved — ':'❌ Not approved — ')+gMoney(+(d.authorizedAmount||amt)), html:esc([d.paymentType,d.maskedPan,d.responseDescription].filter(Boolean).join(' · '))+'<br>'+recNote(j)};
+    }else if(how==='terminal'){
+      if(!bcF.terminal){ err.textContent='Enter the terminal name'; return; }
+      if(!confirm('Charge '+gMoney(amt)+' on terminal "'+bcF.terminal+'" for '+num+'?')) return;
+      gP.busy='Waiting for the card on the terminal…'; gPDraw();
+      const j=await bcCall('charge',{terminalName:bcF.terminal, amount:amt.toFixed(2), description:'Ticket '+num, manualEntry:bcF.manual||undefined, orderRef:num, transactionRef:'glint-'+Date.now()});
+      const d=j.data||{};
+      gP.result={ok:!!d.approved, title:(d.approved?'✅ Approved — ':'❌ Not approved — ')+gMoney(+(d.authorizedAmount||amt)), html:esc([d.paymentType,d.maskedPan,d.responseDescription||d.error].filter(Boolean).join(' · '))+'<br>'+recNote(j)};
+    }else if(how==='link'){
+      if(gP.send && !gP.phone && !gP.email){ err.textContent='Enter a mobile or email to send the link to'; return; }
+      gP.busy='Creating the link…'; gPDraw();
+      const nm=String(gP.name||'').trim().split(/\s+/);
+      const j=await bcCall('send-payment-link',{amount:amt.toFixed(2), description:'Glint Lacquer — '+num, subject:'Glint Lacquer payment — '+num, autoSend:!!gP.send, orderRef:num, transactionRef:'glint-'+Date.now(),
+        customer:{firstName:nm[0]||'', lastName:nm.slice(1).join(' '), emailAddress:gP.email||'', smsNumber:String(gP.phone||'').replace(/\D/g,'')}});
+      const d=j.data||{};
+      gP.result={ok:!!d.success, title:d.success?'🔗 Payment link '+(gP.send?'sent':'created')+' — '+gMoney(amt):'❌ Couldn\'t make the link',
+        html:d.success?`<a href="${esc(d.url||'')}" target="_blank">${esc(d.url||'')}</a><br>When it's paid, it's recorded on ${esc(num)}'s invoice automatically.`:esc(d.error||d.responseDescription||'')};
+    }else{
+      if(!confirm('Record '+gMoney(amt)+' '+how+' payment on '+num+'?')) return;
+      gP.busy='Recording…'; gPDraw();
+      const r=await gCall('pay_record',{id:gP.rd, amount:amt.toFixed(2), method:how, notes:gP.notes});
+      gP.result={ok:true, title:'✅ '+gMoney(amt)+' '+how+' recorded on '+num, html:'Saved on the invoice in RepairDesk.'};
+    }
+  }catch(e){ gP.result={ok:false, title:'❌ '+(e.message||String(e))}; }
+  gP.busy='';
+  try{ gP.info=await gCall('pay_info',{id:gP.rd}); gP.amount=gP.info.due>0?gP.info.due.toFixed(2):''; try{ delete _orderDetailCache[gP.info.number]; }catch(e){} }catch(e){}
+  gPDraw();
 }
 
 </script>
