@@ -1408,7 +1408,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-16-b';
+const APP_VERSION='2026-12-16-c';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -12309,18 +12309,25 @@ async function gImport(btn){
   }catch(e){ toast('❌ '+e.message); if(btn){ btn.disabled=false; btn.textContent='Copy customers and price list'; } }
 }
 let _gQT=null;
-function gCustSearchSoon(v){ gCustQ=v; clearTimeout(_gQT); _gQT=setTimeout(()=>gCustSearch(v),300); }
+let gCustPage=0;
+function gCustSearchSoon(v){ gCustQ=v; gCustPage=0; clearTimeout(_gQT); _gQT=setTimeout(()=>gCustSearch(v),300); }
+function gCustGo(d){ gCustPage=Math.max(0,gCustPage+d); gCustSearch(gCustQ); }
 async function gCustSearch(q){
   const el=document.getElementById('g-results'); if(!el) return;
   try{
-    const r=await gCall('cust_search',{q});
+    const r=await gCall('cust_search',{q, page:gCustPage});
     if(q!==gCustQ) return;
     gCustRows=r.rows||[];
+    const tot=r.total||gCustRows.length, from=gCustPage*50+1, to=gCustPage*50+gCustRows.length;
+    const pager=tot>50?`<div style="display:flex;gap:8px;align-items:center;justify-content:center;margin-top:10px">
+        <button class="btn btn-ghost" ${gCustPage?'':'disabled'} onclick="gCustGo(-1)">‹ Back</button>
+        <span style="font-size:13px;color:var(--ink2)">Page ${gCustPage+1} of ${Math.ceil(tot/50)}</span>
+        <button class="btn btn-ghost" ${to<tot?'':'disabled'} onclick="gCustGo(1)">Next ›</button></div>`:'';
     el.innerHTML=!gCustRows.length?`<div class="empty">${q?'No customer matches “'+esc(q)+'”.':'No customers yet.'}</div>`:
-      `<div style="font-size:12px;color:var(--ink3);margin-bottom:6px">${q?gCustRows.length+(gCustRows.length>=60?'+':'')+' found':'Recently updated'}</div>
+      `<div style="font-size:12px;color:var(--ink3);margin-bottom:6px">${from}–${to} of ${tot.toLocaleString()} ${q?'found':'customers, A–Z'}</div>
        <div style="overflow-x:auto"><table class="tbl" style="width:100%"><thead><tr><th>Name</th><th>Company</th><th>Phone</th><th>City</th><th>Group</th></tr></thead><tbody>
        ${gCustRows.map(c=>`<tr style="cursor:pointer" onclick="location.hash='${h('gcust',c.id)}'"><td><b>${esc(gName(c))}</b></td><td>${esc(c.organization||'')}</td><td>${esc(c.mobile||c.phone||'')}</td><td>${esc(c.city||'')}</td><td>${esc(c.group_name||'')}</td></tr>`).join('')}
-       </tbody></table></div>`;
+       </tbody></table></div>${pager}`;
   }catch(e){ el.innerHTML=`<div class="empty" style="color:var(--red)">${esc(e.message)}</div>`; }
 }
 function gField(k,label,v,opts){
@@ -12390,13 +12397,7 @@ function gPriceDraw(){
   const q=gPriceQ.toLowerCase();
   const pcs=(gCat.pieces||[]).filter(p=>!q||p.name.toLowerCase().includes(q));
   el.innerHTML=(!(gCat.services||[]).length&&!(gCat.pieces||[]).length?`<div class="card" style="border:2px solid var(--gold)"><div style="font-size:13px">Nothing here yet — press <b>Copy customers and price list</b> on the <a href="${h('gcust')}">Customers</a> page first.</div></div>`:'')+
-  `<div class="card"><div class="card-label">Services</div>
-    ${(gCat.services||[]).map(s=>`<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--border);${s.active?'':'opacity:.5'}">
-      <input value="${esc(s.name)}" style="flex:1;padding:7px" onchange="gCatSave('service',{id:${s.id},name:this.value,active:${s.active}})">
-      <span style="font-size:12px;color:var(--ink3);min-width:90px">${s.used?s.used+' pieces':''}</span>
-      <button class="btn btn-ghost" onclick="gCatSave('service',{id:${s.id},name:'${jsstr(s.name)}',active:${!s.active}})">${s.active?'Hide':'Show'}</button></div>`).join('')}
-    <div style="display:flex;gap:8px;margin-top:8px"><input id="g-new-svc" placeholder="New service" style="flex:1;padding:7px"><button class="btn btn-gold" onclick="const i=document.getElementById('g-new-svc');if(i.value.trim())gCatSave('service',{name:i.value})">+ Add</button></div></div>
-  <div class="card"><div class="card-label">Piece types and usual price</div>
+  `<div class="card"><div class="card-label">Piece types and usual price</div>
     <div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap"><input placeholder="Search pieces" value="${esc(gPriceQ)}" oninput="gPriceQ=this.value;clearTimeout(_gQT);_gQT=setTimeout(()=>{gPriceDraw();const i=document.querySelector('#g-body input[placeholder=\\'Search pieces\\']');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length);}},250)" style="flex:1;min-width:200px;padding:7px">
       <input id="g-new-pc" placeholder="New piece type" style="flex:1;min-width:160px;padding:7px"><input id="g-new-pc-p" placeholder="Price" inputmode="decimal" style="width:90px;padding:7px">
       <button class="btn btn-gold" onclick="const i=document.getElementById('g-new-pc');if(i.value.trim())gCatSave('piece',{name:i.value,default_price:document.getElementById('g-new-pc-p').value})">+ Add</button></div>
@@ -12406,7 +12407,13 @@ function gPriceDraw(){
       <span style="color:var(--ink3)">$</span><input value="${p.default_price??''}" inputmode="decimal" style="width:90px;padding:6px" onchange="gCatSave('piece',{id:${p.id},name:'${jsstr(p.name)}',default_price:this.value,active:${p.active}})">
       <span style="font-size:12px;color:var(--ink3);min-width:60px">${p.used?p.used+'×':''}</span>
       <button class="btn btn-ghost" onclick="gCatSave('piece',{id:${p.id},name:'${jsstr(p.name)}',default_price:'${p.default_price??''}',active:${!p.active}})">${p.active?'Hide':'Show'}</button></div>`).join('')}
-    ${pcs.length>300?`<div class="empty">Showing 300 — search to find others.</div>`:''}</div>`;
+    ${pcs.length>300?`<div class="empty">Showing 300 — search to find others.</div>`:''}</div>
+  <div class="card"><div class="card-label">Services <span style="text-transform:none;font-weight:400">— the buttons you tap on each piece. No price here: RepairDesk prices each piece, not each service.</span></div>
+    ${(gCat.services||[]).map(s=>`<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--border);${s.active?'':'opacity:.5'}">
+      <input value="${esc(s.name)}" style="flex:1;padding:7px" onchange="gCatSave('service',{id:${s.id},name:this.value,active:${s.active}})">
+      <span style="font-size:12px;color:var(--ink3);min-width:90px">${s.used?s.used+' pieces':''}</span>
+      <button class="btn btn-ghost" onclick="gCatSave('service',{id:${s.id},name:'${jsstr(s.name)}',active:${!s.active}})">${s.active?'Hide':'Show'}</button></div>`).join('')}
+    <div style="display:flex;gap:8px;margin-top:8px"><input id="g-new-svc" placeholder="New service" style="flex:1;padding:7px"><button class="btn btn-gold" onclick="const i=document.getElementById('g-new-svc');if(i.value.trim())gCatSave('service',{name:i.value})">+ Add</button></div></div>`;
 }
 async function gCatSave(kind,row){
   try{ await gCall('catalog_save',{kind,row}); toast('✅ Saved'); await gLoadCatalog(true); gPriceDraw(); }
