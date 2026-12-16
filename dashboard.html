@@ -1408,7 +1408,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-16-g';
+const APP_VERSION='2026-12-16-h';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -10966,7 +10966,8 @@ async function renderOrderDetailPage(oid){
   }catch(e){}
 
   let html=`<div class="page-head"><div><div class="page-title">${esc(oid)}</div><div class="page-sub">${esc(customer||(t?getCustomerName(t):'—'))}</div></div>
-    <button class="btn btn-ghost btn-sm" onclick="navigate('${h('orders')}')">← Back to Orders</button></div>`;
+    <div style="display:flex;gap:6px;flex-wrap:wrap">${isOwner()&&t&&t.summary&&t.summary.id?`<button class="btn btn-gold btn-sm" onclick="navigate('${h('gticket','edit-'+t.summary.id)}')">✏️ Edit ticket</button>`:''}
+    <button class="btn btn-ghost btn-sm" onclick="navigate('${h('orders')}')">← Back to Orders</button></div></div>`;
 
   if(t){
     const cust=getCustomerName(t), phone=getCustomerPhone(t), city=getCustomerCity(t), group=getCustomerGroup(t), addr=getCustomerAddress(t), due=getDueDate(t);
@@ -12490,6 +12491,23 @@ async function gCatSave(kind,row){
 async function renderGTicketPage(param){
   if(!isOwner()) return gNoAccess();
   const el=document.getElementById('content');
+  if(param && /^edit-\d+$/.test(param)){
+    const rid=param.slice(5);
+    el.innerHTML=gHead('Edit ticket','Changes are saved into RepairDesk. Every piece is sent with each save, so nothing gets dropped.')+'<div id="g-body"><div class="card"><div class="empty">Loading the ticket from RepairDesk…</div></div></div>';
+    try{
+      await gLoadCatalog();
+      if(!gT || gT._for!==param){
+        const r=await gCall('ticket_load',{id:rid}); const tk=r.ticket;
+        gT={_for:param, _edit:tk.rd_id, number:tk.number, removed:[], customer:tk.customer, customer_name:tk.customer_name, tax_class:tk.tax_class, due:tk.due, order_source:'', notes:'', sig:null,
+          pieces:tk.pieces.map(x=>({line_id:x.line_id, name:x.name, services:x.services, price:x.price==null?'':String(+x.price), box:x.box, notes:x.notes, status:x.status, photo_count:x.photo_count, photos:[]}))};
+        if(!gT.pieces.length) gT.pieces=[gNewPiece()];
+      }
+      const pt=document.querySelector('.page-title'); if(pt) pt.firstChild.textContent='Edit '+gT.number+' ';
+      if(!gT.customer) toast('This ticket\'s customer isn\'t in our list yet — pick them again or leave it');
+      gTDraw();
+    }catch(e){ document.getElementById('g-body').innerHTML=gErr(e); }
+    return;
+  }
   if(param && /^new/.test(param)){
     const cid=(param.match(/^new-(\d+)/)||[])[1];
     if(!gT || gT._for!==param){ gT={_for:param, customer:null, order_source:'', tax_class:'', notes:'', due:'', pieces:[gNewPiece()], sig:null}; }
@@ -12525,11 +12543,12 @@ async function gTkSearch(q){
         <button class="btn btn-ghost" ${to<tot?'':'disabled'} onclick="gTkGo(1)">Next ›</button></div>`:'';
     el.innerHTML=!rows.length?`<div class="empty">${q?'No ticket matches “'+esc(q)+'”.':'No tickets yet.'}</div>`:
       `<div style="font-size:12px;color:var(--ink3);margin-bottom:6px">${from}–${to} of ${tot.toLocaleString()} ${q?'found':'tickets, newest first'}</div>
-       <div style="overflow-x:auto"><table style="width:100%"><thead><tr><th>Ticket</th><th>Customer</th><th>Pieces</th><th>Status</th><th>Total</th><th>Created</th></tr></thead><tbody>
+       <div style="overflow-x:auto"><table style="width:100%"><thead><tr><th>Ticket</th><th>Customer</th><th>Pieces</th><th>Status</th><th>Total</th><th>Created</th><th></th></tr></thead><tbody>
        ${rows.map(t=>`<tr style="cursor:pointer" onclick="location.hash='${h('order',t.order_id)}'"><td><b>${esc(t.order_id||'')}</b>${made.has(t.order_id)?' <span title="Made from the new ticket screen" style="font-size:10px;font-weight:800;background:#dbeafe;color:#1e40af;border-radius:5px;padding:1px 5px">NEW</span>':''}</td>
          <td>${esc(t.customer_name||'')}<div style="font-size:12px;color:var(--ink3)">${esc(t.mobile||'')}</div></td>
          <td style="font-size:13px">${t.pieces||0}<div style="font-size:12px;color:var(--ink3);max-width:260px">${esc(t.piece_names||'')}</div></td>
-         <td style="font-size:13px">${esc(t.statuses||'')}</td><td>${esc(t.total||'')}</td><td style="font-size:13px">${gDate(t.created_at)}</td></tr>`).join('')}
+         <td style="font-size:13px">${esc(t.statuses||'')}</td><td>${esc(t.total||'')}</td><td style="font-size:13px">${gDate(t.created_at)}</td>
+         <td><button class="btn btn-ghost btn-sm" onclick="event.stopPropagation();location.hash='${h('gticket','edit-'+t.id)}'">✏️ Edit</button></td></tr>`).join('')}
        </tbody></table></div>${pager}`;
   }catch(e){ el.innerHTML=`<div class="empty" style="color:var(--red)">${esc(e.message)}</div>`; }
 }
@@ -12557,7 +12576,7 @@ function gTDraw(){
   </div>
   <div class="card"><div class="card-label">2 · Order details</div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px">
-      <label style="font-size:12px;color:var(--ink3);font-weight:700">Order source<select style="width:100%;padding:8px" onchange="gT.order_source=this.value"><option value="">—</option>${G_SOURCES.map(o=>`<option ${o===gT.order_source?'selected':''}>${o}</option>`).join('')}</select></label>
+      ${gT._edit?'':`<label style="font-size:12px;color:var(--ink3);font-weight:700">Order source<select style="width:100%;padding:8px" onchange="gT.order_source=this.value"><option value="">—</option>${G_SOURCES.map(o=>`<option ${o===gT.order_source?'selected':''}>${o}</option>`).join('')}</select></label>`}
       <label style="font-size:12px;color:var(--ink3);font-weight:700">Due date (optional)<input type="date" value="${esc(gT.due)}" style="width:100%;padding:7px" onchange="gT.due=this.value"></label>
       <label style="font-size:12px;color:var(--ink3);font-weight:700">Tax<select style="width:100%;padding:8px" onchange="gT.tax_class=this.value;gTTotalsDraw()">${Object.keys(G_TAX).map(o=>`<option ${o===(gT.tax_class||'NY Sales Tax')?'selected':''}>${o}</option>`).join('')}</select></label>
     </div></div>
@@ -12567,8 +12586,9 @@ function gTDraw(){
         <label style="flex:2;min-width:200px;font-size:12px;color:var(--ink3);font-weight:700">Piece ${i+1}<input list="g-pieces" value="${esc(p.name)}" placeholder="e.g. Candelabra 8 Lights" style="width:100%;padding:8px;font-size:15px" oninput="gT.pieces[${i}].name=this.value" onchange="gTPieceType(${i},this.value)"></label>
         <label style="width:110px;font-size:12px;color:var(--ink3);font-weight:700">Price $<input id="gt-price-${i}" value="${esc(p.price)}" inputmode="decimal" style="width:100%;padding:8px;font-size:15px" oninput="gT.pieces[${i}].price=this.value;gTTotalsDraw()"></label>
         <label style="width:90px;font-size:12px;color:var(--ink3);font-weight:700">Box<input list="g-boxes" value="${esc(p.box)}" placeholder="1/3" style="width:100%;padding:8px" oninput="gT.pieces[${i}].box=this.value"></label>
-        ${gT.pieces.length>1?`<button class="btn btn-ghost" title="Remove this piece" onclick="gT.pieces.splice(${i},1);gTDraw()">✕</button>`:''}
+        ${gT.pieces.length>1?`<button class="btn btn-ghost" title="Remove this piece" onclick="gTRemove(${i})">✕</button>`:''}
       </div>
+      ${p.line_id?`<div style="font-size:12px;color:var(--ink3);margin-top:4px">Status: <b>${esc(p.status||'—')}</b>${p.photo_count?' · '+p.photo_count+' photo'+(p.photo_count==1?'':'s')+' already on it':''}</div>`:(gT._edit?'<div style="font-size:12px;color:#1e40af;margin-top:4px">New piece — starts as New</div>':'')}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${svcs.map(s=>{ const on=p.services.includes(s.name); return `<button class="btn ${on?'btn-gold':'btn-ghost'}" style="padding:5px 10px;font-size:13px" onclick="gTSvc(${i},'${jsstr(s.name)}')">${on?'✓ ':''}${esc(s.name)}</button>`; }).join('')}</div>
       <input value="${esc(p.notes)}" placeholder="Notes for this piece (condition, damage, special requests)" style="width:100%;padding:8px;margin-top:8px" oninput="gT.pieces[${i}].notes=this.value">
       <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px">
@@ -12578,12 +12598,14 @@ function gTDraw(){
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-ghost" onclick="gT.pieces.push(gNewPiece());gTDraw()">+ Add piece</button>
       ${gT.pieces.length&&gT.pieces[gT.pieces.length-1].name?`<button class="btn btn-ghost" onclick="const l=gT.pieces[gT.pieces.length-1];gT.pieces.push({...gNewPiece(),name:l.name,price:l.price,services:[...l.services]});gTDraw()">+ Same as last piece</button>`:''}</div>
     <div id="gt-totals" style="margin-top:10px"></div></div>
+  ${gT._edit?`<div class="card"><button class="btn btn-gold" style="width:100%;padding:14px;font-size:16px" onclick="gTSaveEdit(this)">💾 Save changes into RepairDesk</button>
+    <div style="font-size:12px;color:var(--ink3);margin-top:6px;text-align:center">Each piece keeps its current status. A note “Edited in the Control Room” is added to the ticket.</div></div>`:`
   <div class="card"><div class="card-label">4 · Notes</div><textarea rows="2" style="width:100%;padding:8px" placeholder="Notes for the whole ticket" oninput="gT.notes=this.value">${esc(gT.notes)}</textarea></div>
   <div class="card"><div class="card-label">5 · Customer signature</div>
     <canvas id="gt-sig" style="width:100%;max-width:520px;height:160px;border:1px dashed var(--ink3);border-radius:10px;touch-action:none;background:#fff;display:block"></canvas>
     <button class="btn btn-ghost" style="margin-top:6px" onclick="gT.sig=null;gSigInit()">Clear signature</button></div>
   <div class="card"><button class="btn btn-gold" style="width:100%;padding:14px;font-size:16px" onclick="gTSave(this)">💾 Save ticket into RepairDesk</button>
-    <div style="font-size:12px;color:var(--ink3);margin-top:6px;text-align:center">RepairDesk gives it the next T-number. Status starts as New.</div></div>`;
+    <div style="font-size:12px;color:var(--ink3);margin-top:6px;text-align:center">RepairDesk gives it the next T-number. Status starts as New.</div></div>`}`;
   gTTotalsDraw(); gSigInit();
   if(!c){ const i=document.getElementById('gt-cq'); if(i) i.focus(); }
 }
@@ -12676,6 +12698,33 @@ async function gTSave(btn){
     gT=null;
     location.hash=h('order',r.number);
   }catch(e){ toast('❌ '+e.message); btn.disabled=false; btn.textContent='💾 Save ticket into RepairDesk'; }
+}
+
+function gTRemove(i){
+  const p=gT.pieces[i]; if(!p) return;
+  if(p.line_id && !confirm('Remove "'+(p.name||'this piece')+'" from the ticket in RepairDesk?')) return;
+  if(p.line_id) gT.removed.push(p.line_id);
+  gT.pieces.splice(i,1); gTDraw();
+}
+async function gTSaveEdit(btn){
+  const pieces=gT.pieces.filter(p=>p.name.trim());
+  if(!pieces.length){ toast('A ticket needs at least one piece'); return; }
+  if(gT.removed.length && !confirm(gT.removed.length+' piece(s) will be removed from '+gT.number+' in RepairDesk. Continue?')) return;
+  btn.disabled=true;
+  try{
+    const total=pieces.reduce((a,p)=>a+p.photos.length,0); let n=0;
+    for(const p of pieces){
+      p._paths=p._paths||[]; n+=p._paths.length;
+      for(let k=p._paths.length;k<p.photos.length;k++){ btn.textContent=`Uploading photos… ${++n} of ${total}`; const r=await gCall('photo_stage',{data:p.photos[k]}); p._paths.push(r.path); }
+    }
+    btn.textContent='Saving into RepairDesk…';
+    const r=await gCall('ticket_update',{ticket:{rd_id:gT._edit, customer_id:gT.customer?gT.customer.id:null, tax_class:gT.tax_class, due:gT.due, removed:gT.removed,
+      pieces:pieces.map(p=>({line_id:p.line_id||null, name:p.name, price:p.price, box:p.box, notes:p.notes, services:p.services, photos:p._paths||[]}))}});
+    toast(`✅ ${r.number} updated in RepairDesk`+((r.warnings||[]).length?` — check the ${r.warnings.join(', ')}`:''));
+    try{ delete _orderDetailCache[r.number]; }catch(e){}
+    gT=null;
+    location.hash=h('order',r.number);
+  }catch(e){ toast('❌ '+e.message); btn.disabled=false; btn.textContent='💾 Save changes into RepairDesk'; }
 }
 
 </script>
