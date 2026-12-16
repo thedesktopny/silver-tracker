@@ -1408,7 +1408,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-16-p';
+const APP_VERSION='2026-12-16-q';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -11049,7 +11049,8 @@ async function renderOrderDetailPage(oid){
         ${iv.isInvoice?'':'<div style="font-size:12px;color:var(--ink3);align-self:flex-end">no invoice yet</div>'}
       </div>
       ${pays.length?`<div style="margin-top:10px;font-size:13px">${pays.map(p=>`<div style="border-top:1px solid var(--border);padding:5px 0;display:flex;gap:10px;flex-wrap:wrap">
-        <b>${money(rdMoney(p.amount)||0)}</b><span>${esc(p.method||'')}</span><span style="color:var(--ink3)">${fdt(p.payment_date)}</span>${p.notes?`<span style="color:var(--ink3);font-size:12px">${esc(p.notes)}</span>`:''}</div>`).join('')}</div>`
+        <b style="${(rdMoney(p.amount)||0)<0?'color:var(--orange)':''}">${(rdMoney(p.amount)||0)<0?'↩ refund '+money(-(rdMoney(p.amount)||0)):money(rdMoney(p.amount)||0)}</b><span>${esc(p.method||'')}</span><span style="color:var(--ink3)">${fdt(p.payment_date)}</span>${p.notes?`<span style="color:var(--ink3);font-size:12px">${esc(p.notes)}</span>`:''}</div>`).join('')}
+        ${isOwner()&&sm.id&&paid>0.009?`<div style="margin-top:6px"><button class="btn btn-ghost btn-sm" onclick="navigate('${h('gpay','refund-'+sm.id)}')">↩ Refund a payment</button></div>`:''}</div>`
         :'<div style="font-size:12.5px;color:var(--ink3);margin-top:8px">No payments yet.</div>'}
     </div>`;
   }
@@ -12824,6 +12825,7 @@ async function renderGPayPage(param){
   const el=document.getElementById('content');
   el.innerHTML=`<div class="page-head"><div><div class="page-title">Take payment</div><div class="page-sub">Recorded on the ticket's invoice in RepairDesk — the balance updates everywhere.</div></div>
     <button class="btn btn-ghost btn-sm" onclick="history.back()">← Back</button></div><div id="g-body"><div class="card"><div class="empty">Loading the ticket…</div></div></div>`;
+  if(/^refund-/.test(String(param))) return renderGRefundPage(String(param).slice(7));
   try{
     const info=await gCall('pay_info',{id:param});
     gP={rd:param, info, amount:info.due>0?info.due.toFixed(2):'', how:'terminal', notes:'', name:info.customer||'', phone:info.mobile||'', email:info.email||'', send:true, busy:'', result:null};
@@ -12973,6 +12975,70 @@ async function gEstDecide(id, decision, num){
     try{ delete _orderDetailCache[num]; }catch(e){}
     renderOrderDetailPage(num);
   }catch(e){ toast('❌ '+e.message); }
+}
+
+// ---------------- Refund a payment on a ticket ----------------
+// A card payment taken through the Control Room goes back to the card through BlockChyp (voided instead if
+// it's the full amount on the same day — no fees). Cash / Zelle / check refunds are recorded; you hand the money back.
+// Either way the refund is recorded on the ticket's invoice as a minus payment.
+let gF=null;
+async function renderGRefundPage(id){
+  const el=document.getElementById('content');
+  el.innerHTML=`<div class="page-head"><div><div class="page-title">Refund</div><div class="page-sub">Recorded on the ticket's invoice in RepairDesk as a refund.</div></div>
+    <button class="btn btn-ghost btn-sm" onclick="if(history.length>1)history.back();else location.hash='${h('orders')}'">← Back</button></div><div id="g-body"><div class="card"><div class="empty">Loading…</div></div></div>`;
+  try{
+    const info=await gCall('pay_info',{id});
+    const pays=(info.payments||[]).map((p,i)=>({...p,i, tx:(String(p.notes||'').match(/BlockChyp ([A-Z0-9]{10,})/)||[])[1]||''}));
+    const refunded=pays.filter(p=>p.amount<0).reduce((a,p)=>a-p.amount,0);
+    const pick=pays.find(p=>p.amount>0);
+    gF={id, info, pays, refunded, sel:pick?pick.i:null, amount:pick?pick.amount.toFixed(2):'', reason:'', busy:'', result:null};
+    gFDraw();
+  }catch(e){ document.getElementById('g-body').innerHTML=gErr(e); }
+}
+function gFDraw(){
+  const el=document.getElementById('g-body'); if(!el||!gF) return;
+  const i=gF.info, p=gF.pays.find(x=>x.i===gF.sel), card=p&&p.tx;
+  const isToday=p&&p.date&&new Date(p.date*1000).toDateString()===new Date().toDateString();
+  el.innerHTML=`<div class="card"><div style="font-size:20px;font-weight:800">${esc(i.number)} <span style="font-size:14px;font-weight:400;color:var(--ink2)">${esc(i.customer)}</span></div>
+    <div style="font-size:14px;margin-top:4px">Total ${gMoney(i.total)} · Paid ${gMoney(i.paid)} · Balance ${gMoney(i.due)}${gF.refunded?` · <span style="color:var(--orange)">refunded so far ${gMoney(gF.refunded)}</span>`:''}</div></div>
+  <div class="card"><div class="card-label">Which payment?</div>
+    ${gF.pays.filter(x=>x.amount>0).map(x=>`<label style="display:flex;gap:10px;align-items:center;padding:7px 0;border-top:1px solid var(--border);cursor:pointer">
+      <input type="radio" name="gf-p" ${x.i===gF.sel?'checked':''} onchange="gF.sel=${x.i};gF.amount='${x.amount.toFixed(2)}';gFDraw()">
+      <b>${gMoney(x.amount)}</b> ${esc(x.method||'')} · ${gDate(x.date)} ${x.tx?'<span style="font-size:11px;background:#dbeafe;color:#1e40af;border-radius:5px;padding:1px 6px">card — goes back to the card</span>':''}
+      <span style="font-size:12px;color:var(--ink3)">${esc(x.notes||'')}</span></label>`).join('')||'<div class="empty">No payments on this ticket.</div>'}
+    ${p?`<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:10px">
+      <div class="field" style="max-width:180px;margin:0"><label>Refund amount $</label><input inputmode="decimal" value="${esc(gF.amount)}" oninput="gF.amount=this.value" style="font-size:18px;font-weight:700"></div>
+      <div class="field" style="flex:1;min-width:220px;margin:0"><label>Reason</label><input value="${esc(gF.reason)}" oninput="gF.reason=this.value" placeholder="e.g. piece damaged, customer cancelled"></div></div>
+      <div style="font-size:12.5px;color:var(--ink2);margin-top:8px">${card?(isToday?'Card payment from today: a full refund is <b>voided</b> (cancelled before it reaches the statement, no fees); a partial one is refunded to the card.':'The money goes <b>back to the same card</b> through BlockChyp.')
+        :`<b>${esc(p.method||'This')} payment:</b> give the money back yourself — this records the refund on the invoice.${/repairdesk pay|credit card/i.test(p.method||'')?' (This card payment wasn\'t taken through the Control Room, so refund the card itself in RepairDesk or the BlockChyp list on Card payments.)':''}`}</div>
+      <button class="btn btn-gold" style="margin-top:10px;background:var(--red);border-color:var(--red)" ${gF.busy?'disabled':''} onclick="gFGo()">${gF.busy?esc(gF.busy):'↩ Refund '+gMoney(parseFloat(gF.amount)||0)}</button>`:''}</div>
+  ${gF.result?`<div class="card" style="border-left:4px solid ${gF.result.ok?'var(--green)':'var(--red)'}"><div style="font-weight:800;color:${gF.result.ok?'var(--green)':'var(--red)'}">${esc(gF.result.title)}</div><div style="font-size:13px;margin-top:4px">${gF.result.html||''}</div></div>`:''}`;
+}
+async function gFGo(){
+  const p=gF.pays.find(x=>x.i===gF.sel); if(!p) return;
+  const amt=Math.round((parseFloat(String(gF.amount).replace(/[^0-9.]/g,''))||0)*100)/100;
+  if(!(amt>0)){ toast('Enter the amount'); return; }
+  if(amt>p.amount+0.001){ toast('That\'s more than this payment ('+gMoney(p.amount)+')'); return; }
+  const num=gF.info.number;
+  if(!confirm('Refund '+gMoney(amt)+' on '+num+(p.tx?' back to the card':' ('+(p.method||'')+' — you give the money back)')+'?')) return;
+  gF.busy='Refunding…'; gFDraw();
+  try{
+    if(p.tx){
+      const full=Math.abs(amt-p.amount)<0.005, today=new Date(p.date*1000).toDateString()===new Date().toDateString();
+      let j=null, how='refund';
+      if(full && today){ j=await bcCall('void',{transactionId:p.tx}); how='void'; if(!(j.data&&(j.data.approved||j.data.success))){ j=null; how='refund'; } }
+      if(!j) j=await bcCall('refund',{transactionId:p.tx, amount:amt.toFixed(2)});
+      const d=j.data||{}, ok=!!(d.approved||d.success);
+      gF.result={ok, title:ok?(how==='void'?'✅ Voided — ':'✅ Refunded to the card — ')+gMoney(amt):'❌ '+(d.responseDescription||d.error||'Refund failed'),
+        html:ok?(j.recorded&&j.recorded.ok?'Recorded on the invoice in RepairDesk.':'⚠️ Not recorded on the invoice automatically'+(j.recorded&&j.recorded.error?': '+esc(j.recorded.error):'')+' — a flagged note was left on the ticket.'):''};
+    }else{
+      await gCall('refund_record',{id:gF.id, amount:amt.toFixed(2), method:p.method, notes:gF.reason});
+      gF.result={ok:true, title:'✅ Refund of '+gMoney(amt)+' recorded on '+num, html:'Give the money back to the customer ('+esc(p.method||'')+').'};
+    }
+  }catch(e){ gF.result={ok:false, title:'❌ '+(e.message||String(e))}; }
+  gF.busy='';
+  try{ const info=await gCall('pay_info',{id:gF.id}); gF.info=info; gF.pays=(info.payments||[]).map((q,i)=>({...q,i,tx:(String(q.notes||'').match(/BlockChyp ([A-Z0-9]{10,})/)||[])[1]||''})); gF.refunded=gF.pays.filter(q=>q.amount<0).reduce((a,q)=>a-q.amount,0); try{ delete _orderDetailCache[num]; }catch(e){} }catch(e){}
+  gFDraw();
 }
 
 </script>
