@@ -1187,7 +1187,7 @@ function isOwner(){ return myLevel()==='owner'; }
 // bills repairs onto invoices sees them, without seeing KPIs or any other money.
 let _moneyScope=null;
 function canSeeMoney(){ return isOwner() || (_moneyScope==='repairs' && !!(me && me.repair_costs)); }
-const MANAGER_HIDDEN=['kpi','inventory','costs','ask','workers','settings','stores','payments','roadmap','gcust','gticket','gprice','gpay'];
+const MANAGER_HIDDEN=['kpi','inventory','costs','ask','workers','settings','stores','payments','roadmap','gcust','gticket','gprice','gpay','greceipt'];
 const STAFF_PAGES=['orders','order','item','pipeline','inbox','priority','hold','boxes','photofind'];
 function canOpen(route){
   const lv=myLevel();
@@ -1389,7 +1389,7 @@ function navigate(hash){
 function currentRoute(){ return (location.hash.replace(/^#\/?/,'').split('/')[0])||'live'; }
 function currentParam(){ const p=location.hash.replace(/^#\/?/,'').split('/')[1]; return p?decodeURIComponent(p):null; }
 
-const ROUTE_LABELS={gpay:'Take payment',gcust:'Customers (new)',gticket:'Tickets (new)',gprice:'Price list (new)',leads:'Leads & Calls',live:'Live',pipeline:'Pipeline',repairs:'Repairs',kpi:'Weekly KPIs',inventory:'Inventory Costs',inbox:'Inbox',boxes:'Boxes',priority:'What to Work On',costs:'Costs',photofind:'Find by Photo',hold:'On Hold',ask:'Ask Glint',attention:'Needs Attention',timeline:'Day Timeline',production:'Production',print:'Print Labels',reports:'Reports',insights:'Insights',orders:'Orders',history:'History',workers:'Workers',labels:'Labels',settings:'Settings',item:'Item',order:'Order',worker:'Worker',stat:'Live'};
+const ROUTE_LABELS={greceipt:'Receipt',gpay:'Take payment',gcust:'Customers (new)',gticket:'Tickets (new)',gprice:'Price list (new)',leads:'Leads & Calls',live:'Live',pipeline:'Pipeline',repairs:'Repairs',kpi:'Weekly KPIs',inventory:'Inventory Costs',inbox:'Inbox',boxes:'Boxes',priority:'What to Work On',costs:'Costs',photofind:'Find by Photo',hold:'On Hold',ask:'Ask Glint',attention:'Needs Attention',timeline:'Day Timeline',production:'Production',print:'Print Labels',reports:'Reports',insights:'Insights',orders:'Orders',history:'History',workers:'Workers',labels:'Labels',settings:'Settings',item:'Item',order:'Order',worker:'Worker',stat:'Live'};
 
 function renderBreadcrumb(){
   const route=currentRoute(), param=currentParam();
@@ -1408,7 +1408,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-16-m';
+const APP_VERSION='2026-12-16-n';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -1472,6 +1472,7 @@ const ROUTE_RENDERERS={
   gticket: renderGTicketPage,
   gprice: renderGPricePage,
   gpay: renderGPayPage,
+  greceipt: renderGReceiptPage,
   timeline: renderTimelinePage,
   production: renderProductionPage,
   costs: renderCostsPage,
@@ -11022,7 +11023,7 @@ async function renderOrderDetailPage(oid){
     const fdt=v=>{ const d=new Date((+v||0)*1000); return isNaN(d)?'':d.toLocaleDateString([], {month:'short',day:'numeric',year:'numeric'}); };
     html+=`<div class="card"><div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
       <div class="card-label" style="margin:0">Payment</div>
-      ${isOwner()&&sm.id?`<button class="btn btn-gold btn-sm" onclick="navigate('${h('gpay',sm.id)}')">💵 Take payment</button>`:''}</div>
+      ${isOwner()&&sm.id?`<div style="display:flex;gap:6px"><button class="btn btn-ghost btn-sm" onclick="navigate('${h('greceipt',sm.id)}')">🧾 Receipt</button><button class="btn btn-gold btn-sm" onclick="navigate('${h('gpay',sm.id)}')">💵 Take payment</button></div>`:''}</div>
       <div style="display:flex;gap:22px;flex-wrap:wrap;margin-top:8px;font-size:14px">
         <div>Total<div style="font-size:18px;font-weight:800">${money(total)}</div></div>
         <div>Paid<div style="font-size:18px;font-weight:800;color:var(--green)">${money(paid)}</div></div>
@@ -12359,7 +12360,7 @@ let gPin='', gCat=null, gStatus=null, gCustQ='', gCustRows=null, gCust=null, gT=
 const G_SOURCES=['WhatsApp','Phone','Email','Web'];
 const G_TAX={'NY Sales Tax':8.375,'Out Of State':0,'Tax Exempt':0};
 const G_BOXES=(()=>{ const o=[]; for(let a=1;a<=10;a++) for(let b=a;b<=10;b++) o.push(a+'/'+b); return o; })();
-const G_ROUTES=['gcust','gprice','gticket','gpay'];
+const G_ROUTES=['gcust','gprice','gticket','gpay','greceipt'];
 window.addEventListener('hashchange',()=>{ if(!G_ROUTES.includes(currentRoute())) gPin=''; });
 
 async function gCall(op, params){
@@ -12553,7 +12554,7 @@ async function renderGTicketPage(param){
       await gLoadCatalog();
       if(!gT || gT._for!==param){
         const r=await gCall('ticket_load',{id:rid}); const tk=r.ticket;
-        gT={_for:param, _edit:tk.rd_id, number:tk.number, removed:[], customer:tk.customer, customer_name:tk.customer_name, tax_class:tk.tax_class, due:tk.due, order_source:'', notes:'', sig:null,
+        gT={_for:param, _edit:tk.rd_id, number:tk.number, removed:[], extras:tk.extras||[], customer:tk.customer, customer_name:tk.customer_name, tax_class:tk.tax_class, due:tk.due, order_source:'', notes:'', sig:null,
           pieces:tk.pieces.map(x=>({line_id:x.line_id, name:x.name, services:x.services, price:x.price==null?'':String(+x.price), box:x.box, notes:x.notes, status:x.status, photo_count:x.photo_count, photos:[]}))};
         if(!gT.pieces.length) gT.pieces=[gNewPiece()];
       }
@@ -12653,7 +12654,9 @@ function gTDraw(){
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-ghost" onclick="gT.pieces.push(gNewPiece());gTDraw()">+ Add piece</button>
       ${gT.pieces.length&&gT.pieces[gT.pieces.length-1].name?`<button class="btn btn-ghost" onclick="const l=gT.pieces[gT.pieces.length-1];gT.pieces.push({...gNewPiece(),name:l.name,price:l.price,services:[...l.services]});gTDraw()">+ Same as last piece</button>`:''}</div>
     <div id="gt-totals" style="margin-top:10px"></div></div>
-  ${gT._edit?`<div class="card"><button class="btn btn-gold" style="width:100%;padding:14px;font-size:16px" onclick="gTSaveEdit(this)">💾 Save changes into RepairDesk</button>
+  ${gT._edit&&(gT.extras||[]).length?`<div class="card" style="border:2px solid var(--orange)"><div style="font-weight:800">⚠️ This ticket has extra charges: ${gT.extras.map(x=>esc(x.name)+' '+gMoney(+x.price||0)).join(', ')}</div>
+    <div style="font-size:13px;margin-top:4px">RepairDesk's instructions don't say whether an edit keeps these, so to be safe this ticket can't be saved from here yet — please edit it in RepairDesk.</div></div>`
+  :gT._edit?`<div class="card"><button class="btn btn-gold" style="width:100%;padding:14px;font-size:16px" onclick="gTSaveEdit(this)">💾 Save changes into RepairDesk</button>
     <div style="font-size:12px;color:var(--ink3);margin-top:6px;text-align:center">Each piece keeps its current status. A note “Edited in the Control Room” is added to the ticket.</div></div>`:`
   <div class="card"><div class="card-label">4 · Notes</div><textarea rows="2" style="width:100%;padding:8px" placeholder="Notes for the whole ticket" oninput="gT.notes=this.value">${esc(gT.notes)}</textarea></div>
   <div class="card"><div class="card-label">5 · Customer signature</div>
@@ -12840,7 +12843,8 @@ function gPDraw(){
     :`<div class="field" style="max-width:420px"><label>Note (optional)</label><input value="${esc(gP.notes)}" oninput="gP.notes=this.value" placeholder="${how==='Check'?'Check number':how==='Zelle'?'Zelle reference / name':''}"></div>`}
     <div id="gp-err" style="color:var(--red);font-size:12.5px;min-height:16px;margin-top:8px"></div>
     <button class="btn btn-gold" ${gP.busy?'disabled':''} onclick="gPGo()">${gP.busy?esc(gP.busy):how==='link'?'Send payment link':card?'Charge card':'Record '+how+' payment'}</button></div>
-  ${res?`<div class="card" style="border-left:4px solid ${res.ok?'var(--green)':'var(--red)'}"><div style="font-weight:800;font-size:16px;color:${res.ok?'var(--green)':'var(--red)'}">${esc(res.title)}</div><div style="font-size:13px;margin-top:4px">${res.html||''}</div></div>`:''}`;
+  ${res?`<div class="card" style="border-left:4px solid ${res.ok?'var(--green)':'var(--red)'}"><div style="font-weight:800;font-size:16px;color:${res.ok?'var(--green)':'var(--red)'}">${esc(res.title)}</div><div style="font-size:13px;margin-top:4px">${res.html||''}</div>
+    ${res.ok?`<button class="btn btn-ghost btn-sm" style="margin-top:8px" onclick="navigate('${h('greceipt',gP.rd)}')">🧾 Receipt — print, text or email</button>`:''}</div>`:''}`;
   gPLeft();
   if(how==='card' && !gP.busy) bcMountCard();
 }
@@ -12898,6 +12902,44 @@ async function gPGo(){
   gP.busy='';
   try{ gP.info=await gCall('pay_info',{id:gP.rd}); gP.amount=gP.info.due>0?gP.info.due.toFixed(2):''; try{ delete _orderDetailCache[gP.info.number]; }catch(e){} }catch(e){}
   gPDraw();
+}
+
+// ---------------- Receipt ----------------
+// The receipt itself is made on the server (same layout for print and email); text gets a short version.
+let gR=null;
+async function renderGReceiptPage(param){
+  if(!isOwner()) return gNoAccess();
+  const el=document.getElementById('content');
+  el.innerHTML=`<div class="page-head"><div><div class="page-title">Receipt</div><div class="page-sub">Print it, or send it to the customer by text or email (sent from RepairDesk, and saved on the ticket).</div></div>
+    <button class="btn btn-ghost btn-sm" onclick="if(history.length>1)history.back();else location.hash='${h('orders')}'">← Back</button></div><div id="g-body"><div class="card"><div class="empty">Making the receipt…</div></div></div>`;
+  try{ const r=await gCall('receipt',{id:param}); gR={...r, id:param, to_sms:r.mobile||'', to_email:r.email||'', msg:''}; gRDraw(); }
+  catch(e){ document.getElementById('g-body').innerHTML=gErr(e); }
+}
+function gRDraw(){
+  const el=document.getElementById('g-body'); if(!el||!gR) return;
+  el.innerHTML=`<div class="card"><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+      <button class="btn btn-gold" onclick="gRPrint()">🖨 Print</button>
+      <div class="field" style="margin:0;min-width:170px"><label>Text to</label><input value="${esc(gR.to_sms)}" oninput="gR.to_sms=this.value" inputmode="tel"></div>
+      <button class="btn btn-ghost" onclick="gRSend('sms',this)">💬 Send text</button>
+      <div class="field" style="margin:0;min-width:200px"><label>Email to</label><input value="${esc(gR.to_email)}" oninput="gR.to_email=this.value" inputmode="email"></div>
+      <button class="btn btn-ghost" onclick="gRSend('email',this)">✉️ Send email</button></div>
+    <div id="gr-msg" style="font-size:13px;margin-top:8px">${gR.msg||''}</div></div>
+  <div class="card"><div class="card-label">Receipt</div><div style="background:#fff;border:1px solid var(--border);border-radius:10px;padding:16px">${gR.html}</div>
+    <div class="card-label" style="margin-top:14px">Text version</div><pre style="white-space:pre-wrap;font-family:inherit;font-size:13px;background:var(--surface2);border-radius:8px;padding:10px;margin:0">${esc(gR.sms)}</pre></div>`;
+}
+function gRPrint(){
+  const w=window.open('','_blank'); if(!w){ toast('Allow pop-ups to print'); return; }
+  w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Receipt '+esc(gR.number)+'</title><style>@media print{@page{margin:12mm}}body{margin:20px}</style></head><body>'+gR.html+'</body></html>');
+  w.document.close(); w.focus(); setTimeout(()=>{ try{ w.print(); }catch(e){} },300);
+}
+async function gRSend(via,btn){
+  const to=via==='email'?gR.to_email:gR.to_sms;
+  if(!String(to||'').trim()){ toast(via==='email'?'Enter an email address':'Enter a mobile number'); return; }
+  if(!confirm('Send the receipt for '+gR.number+' by '+(via==='email'?'email to ':'text to ')+to+'?')) return;
+  btn.disabled=true;
+  try{ await gCall('receipt_send',{id:gR.id, via, to}); gR.msg=`<span style="color:var(--green);font-weight:700">✅ Sent by ${via==='email'?'email':'text'} to ${esc(to)}</span> — it's saved on the ticket in RepairDesk.`; }
+  catch(e){ gR.msg=`<span style="color:var(--red)">❌ ${esc(e.message)}</span>`; }
+  btn.disabled=false; gRDraw();
 }
 
 </script>
