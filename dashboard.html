@@ -546,6 +546,7 @@ const NAV_ITEMS = [
   {route:'gcust', label:'Customers (new)', icon:'👤', sep:true},
   {route:'gticket', label:'Tickets (new)', icon:'🧾'},
   {route:'gprice', label:'Price list (new)', icon:'🏷️'},
+  {route:'gtax', label:'Sales tax', icon:'🧮'},
 ];
 
 // ========================================================================
@@ -1187,7 +1188,7 @@ function isOwner(){ return myLevel()==='owner'; }
 // bills repairs onto invoices sees them, without seeing KPIs or any other money.
 let _moneyScope=null;
 function canSeeMoney(){ return isOwner() || (_moneyScope==='repairs' && !!(me && me.repair_costs)); }
-const MANAGER_HIDDEN=['kpi','inventory','costs','ask','workers','settings','stores','payments','roadmap','gcust','gticket','gprice','gpay','greceipt'];
+const MANAGER_HIDDEN=['kpi','inventory','costs','ask','workers','settings','stores','payments','roadmap','gcust','gticket','gprice','gpay','greceipt','gtax'];
 const STAFF_PAGES=['orders','order','item','pipeline','inbox','priority','hold','boxes','photofind'];
 function canOpen(route){
   const lv=myLevel();
@@ -1389,7 +1390,7 @@ function navigate(hash){
 function currentRoute(){ return (location.hash.replace(/^#\/?/,'').split('/')[0])||'live'; }
 function currentParam(){ const p=location.hash.replace(/^#\/?/,'').split('/')[1]; return p?decodeURIComponent(p):null; }
 
-const ROUTE_LABELS={greceipt:'Receipt',gpay:'Take payment',gcust:'Customers (new)',gticket:'Tickets (new)',gprice:'Price list (new)',leads:'Leads & Calls',live:'Live',pipeline:'Pipeline',repairs:'Repairs',kpi:'Weekly KPIs',inventory:'Inventory Costs',inbox:'Inbox',boxes:'Boxes',priority:'What to Work On',costs:'Costs',photofind:'Find by Photo',hold:'On Hold',ask:'Ask Glint',attention:'Needs Attention',timeline:'Day Timeline',production:'Production',print:'Print Labels',reports:'Reports',insights:'Insights',orders:'Orders',history:'History',workers:'Workers',labels:'Labels',settings:'Settings',item:'Item',order:'Order',worker:'Worker',stat:'Live'};
+const ROUTE_LABELS={gtax:'Sales tax',greceipt:'Receipt',gpay:'Take payment',gcust:'Customers (new)',gticket:'Tickets (new)',gprice:'Price list (new)',leads:'Leads & Calls',live:'Live',pipeline:'Pipeline',repairs:'Repairs',kpi:'Weekly KPIs',inventory:'Inventory Costs',inbox:'Inbox',boxes:'Boxes',priority:'What to Work On',costs:'Costs',photofind:'Find by Photo',hold:'On Hold',ask:'Ask Glint',attention:'Needs Attention',timeline:'Day Timeline',production:'Production',print:'Print Labels',reports:'Reports',insights:'Insights',orders:'Orders',history:'History',workers:'Workers',labels:'Labels',settings:'Settings',item:'Item',order:'Order',worker:'Worker',stat:'Live'};
 
 function renderBreadcrumb(){
   const route=currentRoute(), param=currentParam();
@@ -1408,7 +1409,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-16-q';
+const APP_VERSION='2026-12-16-r';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -1473,6 +1474,7 @@ const ROUTE_RENDERERS={
   gprice: renderGPricePage,
   gpay: renderGPayPage,
   greceipt: renderGReceiptPage,
+  gtax: renderGTaxPage,
   timeline: renderTimelinePage,
   production: renderProductionPage,
   costs: renderCostsPage,
@@ -12379,7 +12381,7 @@ let gPin='', gCat=null, gStatus=null, gCustQ='', gCustRows=null, gCust=null, gT=
 const G_SOURCES=['WhatsApp','Phone','Email','Web'];
 const G_TAX={'NY Sales Tax':8.375,'Out Of State':0,'Tax Exempt':0};
 const G_BOXES=(()=>{ const o=[]; for(let a=1;a<=10;a++) for(let b=a;b<=10;b++) o.push(a+'/'+b); return o; })();
-const G_ROUTES=['gcust','gprice','gticket','gpay','greceipt'];
+const G_ROUTES=['gcust','gprice','gticket','gpay','greceipt','gtax'];
 window.addEventListener('hashchange',()=>{ if(!G_ROUTES.includes(currentRoute())) gPin=''; });
 
 async function gCall(op, params){
@@ -13039,6 +13041,63 @@ async function gFGo(){
   gF.busy='';
   try{ const info=await gCall('pay_info',{id:gF.id}); gF.info=info; gF.pays=(info.payments||[]).map((q,i)=>({...q,i,tx:(String(q.notes||'').match(/BlockChyp ([A-Z0-9]{10,})/)||[])[1]||''})); gF.refunded=gF.pays.filter(q=>q.amount<0).reduce((a,q)=>a-q.amount,0); try{ delete _orderDetailCache[num]; }catch(e){} }catch(e){}
   gFDraw();
+}
+
+// ---------------- Sales tax report ----------------
+// From the RepairDesk invoice backup, by invoice date. New York files by quarter:
+// Mar–May, Jun–Aug, Sep–Nov, Dec–Feb.
+let gX={range:'lastq', from:'', to:'', data:null, busy:false};
+function nyQuarter(ym){ const [y,m]=ym.split('-').map(Number); if(m>=3&&m<=5) return {key:y+'-1',label:'Mar–May '+y}; if(m>=6&&m<=8) return {key:y+'-2',label:'Jun–Aug '+y}; if(m>=9&&m<=11) return {key:y+'-3',label:'Sep–Nov '+y};
+  const sy=m===12?y:y-1; return {key:sy+'-4',label:'Dec '+sy+'–Feb '+(sy+1)}; }
+function gXRange(k){
+  const d=new Date(), y=d.getFullYear(), m=d.getMonth()+1, iso=(Y,M,D)=>`${Y}-${String(M).padStart(2,'0')}-${String(D).padStart(2,'0')}`, last=(Y,M)=>new Date(Y,M,0).getDate();
+  const qStart=(Y,M)=>{ if(M>=3&&M<=5) return [Y,3]; if(M>=6&&M<=8) return [Y,6]; if(M>=9&&M<=11) return [Y,9]; return [M===12?Y:Y-1,12]; };
+  const [qy,qm]=qStart(y,m); const end=(Y,M)=>{ const e=M+2>12?[Y+1,M+2-12]:[Y,M+2]; return iso(e[0],e[1],last(e[0],e[1])); };
+  if(k==='thisq') return [iso(qy,qm,1), end(qy,qm)];
+  if(k==='lastq'){ let py=qy, pm=qm-3; if(pm<1){ pm+=12; py--; } return [iso(py,pm,1), end(py,pm)]; }
+  if(k==='year') return [iso(y,1,1), iso(y,12,31)];
+  if(k==='lastyear') return [iso(y-1,1,1), iso(y-1,12,31)];
+  return [gX.from||iso(y,1,1), gX.to||iso(y,m,d.getDate())];
+}
+async function renderGTaxPage(){
+  if(!isOwner()) return gNoAccess();
+  document.getElementById('content').innerHTML=gHead('Sales tax','Sales tax collected, by invoice date, from the RepairDesk invoices in our backup. New York files by quarter.')+'<div id="g-body"></div>';
+  gXLoad();
+}
+async function gXLoad(){
+  const [from,to]=gXRange(gX.range); gX.from=from; gX.to=to; gX.busy=true; gXDraw();
+  try{ gX.data=await gCall('tax_report',{from,to}); }catch(e){ gX.data={error:e.message}; }
+  gX.busy=false; gXDraw();
+}
+function gXDraw(){
+  const el=document.getElementById('g-body'); if(!el) return;
+  const d=gX.data, seg=(k,l)=>`<button class="${gX.range===k?'on':''}" onclick="gX.range='${k}';gXLoad()">${l}</button>`;
+  let table='';
+  if(gX.busy) table='<div class="empty">Adding it up…</div>';
+  else if(d&&d.error) table=`<div class="empty" style="color:var(--red)">${esc(d.error)}</div>`;
+  else if(d&&!d.months.length) table='<div class="empty">No invoices in these dates.</div>';
+  else if(d){
+    const groups={}; d.months.forEach(m=>{ const q=nyQuarter(m.month); (groups[q.key]=groups[q.key]||{label:q.label,rows:[]}).rows.push(m); });
+    const sum=(rows,k)=>rows.reduce((a,r)=>a+r[k],0);
+    const mname=ym=>new Date(ym+'-15').toLocaleDateString([], {month:'long',year:'numeric'});
+    const tr=(l,r,b)=>`<tr style="${b?'font-weight:800;background:var(--surface2)':''}"><td>${l}</td><td style="text-align:right">${r.invoices}</td><td style="text-align:right">${gMoney(r.taxable)}</td><td style="text-align:right">${gMoney(r.nontaxable)}</td><td style="text-align:right;color:var(--gold2);font-weight:800">${gMoney(r.tax)}</td><td style="text-align:right">${gMoney(r.total)}</td></tr>`;
+    const tot=rows=>({invoices:sum(rows,'invoices'),taxable:sum(rows,'taxable'),nontaxable:sum(rows,'nontaxable'),tax:sum(rows,'tax'),total:sum(rows,'total')});
+    table=`<div style="overflow-x:auto"><table style="width:100%;font-size:13.5px"><thead><tr><th>Month</th><th style="text-align:right">Invoices</th><th style="text-align:right">Taxable sales</th><th style="text-align:right">Not taxed</th><th style="text-align:right">Sales tax</th><th style="text-align:right">Total incl. tax</th></tr></thead><tbody>
+      ${Object.values(groups).map(gp=>gp.rows.map(m=>tr(mname(m.month),m)).join('')+(Object.keys(groups).length>1||gp.rows.length>1?tr('Quarter '+esc(gp.label),tot(gp.rows),true):'')).join('')}
+      ${Object.keys(groups).length>1?tr('All dates',tot(d.months),true):''}</tbody></table></div>
+      <div style="font-size:12px;color:var(--ink3);margin-top:8px">${d.invoices} invoices${d.skipped?' ('+d.skipped+' voided left out)':''} · "Not taxed" = out-of-state and tax-exempt lines · backup last updated ${d.backup_at?new Date(d.backup_at).toLocaleString():'—'}</div>
+      <button class="btn btn-ghost btn-sm" style="margin-top:8px" onclick="gXCsv()">⬇ Download for the accountant (CSV)</button>`;
+  }
+  el.innerHTML=`<div class="card"><div class="seg" style="flex-wrap:wrap">${seg('lastq','Last quarter')}${seg('thisq','This quarter')}${seg('year','This year')}${seg('lastyear','Last year')}${seg('custom','Pick dates')}</div>
+    ${gX.range==='custom'?`<div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap"><input type="date" value="${esc(gX.from)}" onchange="gX.from=this.value"> to <input type="date" value="${esc(gX.to)}" onchange="gX.to=this.value"><button class="btn btn-gold btn-sm" onclick="gXLoad()">Show</button></div>`:''}
+    <div style="font-size:13px;color:var(--ink2);margin-top:8px">${esc(gX.from)} to ${esc(gX.to)}</div></div>
+  <div class="card">${table}</div>`;
+}
+function gXCsv(){
+  const d=gX.data; if(!d||!d.months) return;
+  const lines=[['Month','NY quarter','Invoices','Taxable sales','Not taxed','Sales tax','Total incl. tax'].join(',')]
+    .concat(d.months.map(m=>[m.month, '"'+nyQuarter(m.month).label+'"', m.invoices, m.taxable.toFixed(2), m.nontaxable.toFixed(2), m.tax.toFixed(2), m.total.toFixed(2)].join(',')));
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/csv'})); a.download='glint-sales-tax-'+d.from+'-to-'+d.to+'.csv'; a.click();
 }
 
 </script>
