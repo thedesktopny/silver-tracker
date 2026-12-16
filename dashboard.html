@@ -1408,7 +1408,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-16-f';
+const APP_VERSION='2026-12-16-g';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -8176,7 +8176,12 @@ function bcLoadTokenizer(){
 }
 async function bcMountCard(){
   const slot=document.getElementById('bc-card-slot'); if(!slot) return;
-  try{ await bcLoadTokenizer(); if(!document.getElementById('bc-card-slot')) return; tokenizer.render(BC_TOKEN_KEY,false,'bc-card-slot',{postalCode:true}); }
+  try{
+    await bcLoadTokenizer();
+    const s2=document.getElementById('bc-card-slot'); if(!s2) return;
+    s2.innerHTML='';   // BlockChyp's script needs the box empty, plus a "bc-card-slot-error" spot for its own messages
+    tokenizer.render(BC_TOKEN_KEY,false,'bc-card-slot',{postalCode:true});
+  }
   catch(e){ slot.innerHTML='<div style="color:var(--red);font-size:13px">'+esc(e.message)+'</div>'; }
 }
 try{ const t=localStorage.getItem('glint_bc_terminal'); if(t) bcF.terminal=t; }catch(e){}
@@ -8272,7 +8277,8 @@ function bcDraw(){
         ${selT&&selT.cloudBased===false?'<div style="font-size:12px;color:var(--orange);margin-top:6px">⚠️ This terminal isn\'t set to cloud mode, so it may not answer from here. If the charge fails, turn on "Cloud Relay" for it in the BlockChyp dashboard.</div>':''}
         <div style="font-size:12px;color:var(--ink3);margin-top:6px">The terminal asks for the card; this page waits up to 2 minutes for it.</div>`
       :bcF.how==='card'?`
-        <div style="border:1px solid var(--border);border-radius:10px;padding:10px;background:#fff;max-width:620px"><div id="bc-card-slot" style="min-height:40px"><div style="font-size:12px;color:var(--ink3)">Loading the secure card box…</div></div></div>
+        <div style="border:1px solid var(--border);border-radius:10px;padding:10px;background:#fff;max-width:620px"><div id="bc-card-slot" style="min-height:40px"><div style="font-size:12px;color:var(--ink3)">Loading the secure card box…</div></div>
+          <div id="bc-card-slot-error" style="display:none;color:var(--red);font-size:12.5px;margin-top:4px"></div></div>
         <div style="font-size:12px;color:var(--ink3);margin-top:6px">🔒 Card number, expiry, CVV and zip are typed into BlockChyp's own secure box — they go straight to BlockChyp and never through the Control Room. Only the last 4 digits come back.</div>`
       :`
         <div style="display:flex;gap:10px;flex-wrap:wrap">
