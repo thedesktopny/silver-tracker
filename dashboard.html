@@ -547,6 +547,7 @@ const NAV_ITEMS = [
   {route:'gticket', label:'Tickets (new)', icon:'🧾'},
   {route:'gprice', label:'Price list (new)', icon:'🏷️'},
   {route:'gtax', label:'Sales tax', icon:'🧮'},
+  {route:'gmsg', label:'Customer texts', icon:'💬'},
 ];
 
 // ========================================================================
@@ -1188,7 +1189,7 @@ function isOwner(){ return myLevel()==='owner'; }
 // bills repairs onto invoices sees them, without seeing KPIs or any other money.
 let _moneyScope=null;
 function canSeeMoney(){ return isOwner() || (_moneyScope==='repairs' && !!(me && me.repair_costs)); }
-const MANAGER_HIDDEN=['kpi','inventory','costs','ask','workers','settings','stores','payments','roadmap','gcust','gticket','gprice','gpay','greceipt','gtax'];
+const MANAGER_HIDDEN=['kpi','inventory','costs','ask','workers','settings','stores','payments','roadmap','gcust','gticket','gprice','gpay','greceipt','gtax','gmsg'];
 const STAFF_PAGES=['orders','order','item','pipeline','inbox','priority','hold','boxes','photofind'];
 function canOpen(route){
   const lv=myLevel();
@@ -1390,7 +1391,7 @@ function navigate(hash){
 function currentRoute(){ return (location.hash.replace(/^#\/?/,'').split('/')[0])||'live'; }
 function currentParam(){ const p=location.hash.replace(/^#\/?/,'').split('/')[1]; return p?decodeURIComponent(p):null; }
 
-const ROUTE_LABELS={gtax:'Sales tax',greceipt:'Receipt',gpay:'Take payment',gcust:'Customers (new)',gticket:'Tickets (new)',gprice:'Price list (new)',leads:'Leads & Calls',live:'Live',pipeline:'Pipeline',repairs:'Repairs',kpi:'Weekly KPIs',inventory:'Inventory Costs',inbox:'Inbox',boxes:'Boxes',priority:'What to Work On',costs:'Costs',photofind:'Find by Photo',hold:'On Hold',ask:'Ask Glint',attention:'Needs Attention',timeline:'Day Timeline',production:'Production',print:'Print Labels',reports:'Reports',insights:'Insights',orders:'Orders',history:'History',workers:'Workers',labels:'Labels',settings:'Settings',item:'Item',order:'Order',worker:'Worker',stat:'Live'};
+const ROUTE_LABELS={gmsg:'Customer texts',gtax:'Sales tax',greceipt:'Receipt',gpay:'Take payment',gcust:'Customers (new)',gticket:'Tickets (new)',gprice:'Price list (new)',leads:'Leads & Calls',live:'Live',pipeline:'Pipeline',repairs:'Repairs',kpi:'Weekly KPIs',inventory:'Inventory Costs',inbox:'Inbox',boxes:'Boxes',priority:'What to Work On',costs:'Costs',photofind:'Find by Photo',hold:'On Hold',ask:'Ask Glint',attention:'Needs Attention',timeline:'Day Timeline',production:'Production',print:'Print Labels',reports:'Reports',insights:'Insights',orders:'Orders',history:'History',workers:'Workers',labels:'Labels',settings:'Settings',item:'Item',order:'Order',worker:'Worker',stat:'Live'};
 
 function renderBreadcrumb(){
   const route=currentRoute(), param=currentParam();
@@ -1409,7 +1410,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-16-s';
+const APP_VERSION='2026-12-17-a';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -1475,6 +1476,7 @@ const ROUTE_RENDERERS={
   gpay: renderGPayPage,
   greceipt: renderGReceiptPage,
   gtax: renderGTaxPage,
+  gmsg: renderGMsgPage,
   timeline: renderTimelinePage,
   production: renderProductionPage,
   costs: renderCostsPage,
@@ -12401,7 +12403,7 @@ let gPin='', gCat=null, gStatus=null, gCustQ='', gCustRows=null, gCust=null, gT=
 const G_SOURCES=['WhatsApp','Phone','Email','Web'];
 const G_TAX={'NY Sales Tax':8.375,'Out Of State':0,'Tax Exempt':0};
 const G_BOXES=(()=>{ const o=[]; for(let a=1;a<=10;a++) for(let b=a;b<=10;b++) o.push(a+'/'+b); return o; })();
-const G_ROUTES=['gcust','gprice','gticket','gpay','greceipt','gtax'];
+const G_ROUTES=['gcust','gprice','gticket','gpay','greceipt','gtax','gmsg'];
 window.addEventListener('hashchange',()=>{ if(!G_ROUTES.includes(currentRoute())) gPin=''; });
 
 async function gCall(op, params){
@@ -13118,6 +13120,59 @@ function gXCsv(){
   const lines=[['Month','NY quarter','Invoices','Taxable sales','Not taxed','Sales tax','Total incl. tax'].join(',')]
     .concat(d.months.map(m=>[m.month, '"'+nyQuarter(m.month).label+'"', m.invoices, m.taxable.toFixed(2), m.nontaxable.toFixed(2), m.tax.toFixed(2), m.total.toFixed(2)].join(',')));
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/csv'})); a.download='glint-sales-tax-'+d.from+'-to-'+d.to+'.csv'; a.click();
+}
+
+// ---------------- Automatic customer texts ----------------
+let gM=null;
+async function renderGMsgPage(){
+  if(!isOwner()) return gNoAccess();
+  document.getElementById('content').innerHTML=gHead('Customer texts','A text goes to the customer automatically when their ticket reaches a status — once per ticket. Everything starts OFF. Checked every 10 minutes; no texts 9pm–9am or from Friday 3pm until Sunday 9am.')+'<div id="g-body"><div class="card"><div class="empty">Loading…</div></div></div>';
+  try{ const r=await gCall('msg_rules'); gM={...r, test_to:'', test_ticket:'1721'}; try{ gM.test_to=localStorage.getItem('glint_test_mobile')||''; }catch(e){} gMDraw(); }
+  catch(e){ document.getElementById('g-body').innerHTML=gErr(e); }
+}
+function gMDraw(){
+  const el=document.getElementById('g-body'); if(!el||!gM) return;
+  const opts=sel=>gM.statuses.map(s=>`<option ${s===sel?'selected':''}>${esc(s)}</option>`).join('');
+  el.innerHTML=`${gM.quiet?`<div class="card" style="border-left:4px solid var(--orange)"><div style="font-size:13px">⏸ Right now is quiet time (${esc(gM.quiet)}). New texts are held and go out after.</div></div>`:''}
+  <div class="card"><div class="card-label">Test it on your own phone</div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+      <div class="field" style="margin:0;min-width:170px"><label>Your mobile</label><input value="${esc(gM.test_to)}" oninput="gM.test_to=this.value;try{localStorage.setItem('glint_test_mobile',this.value)}catch(e){}" inputmode="tel" placeholder="347-…"></div>
+      <div class="field" style="margin:0;width:150px"><label>Fill in from ticket #</label><input value="${esc(gM.test_ticket)}" oninput="gM.test_ticket=this.value"></div>
+      <div style="font-size:12px;color:var(--ink3);max-width:360px">The test goes only to your mobile; the name, ticket and pieces are taken from this ticket (and the test shows in that ticket's history in RepairDesk — use the test ticket 1721).</div></div></div>
+  ${gM.rules.map((r,i)=>`<div class="card" style="${r.enabled?'border:2px solid var(--green)':''}">
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+      <span style="font-size:13px">When a ticket reaches</span>
+      <select id="gm-st-${i}" style="padding:6px;font-weight:700">${opts(r.status)}</select>
+      <span style="flex:1"></span>
+      <label style="display:flex;gap:6px;align-items:center;font-weight:800;color:${r.enabled?'var(--green)':'var(--ink3)'}"><input type="checkbox" ${r.enabled?'checked':''} onchange="gMSave(${i},this.checked)" style="width:20px;height:20px"> ${r.enabled?'ON':'OFF'}</label></div>
+    <textarea id="gm-tx-${i}" rows="3" style="width:100%;padding:8px;margin-top:8px;font-size:14px">${esc(r.template)}</textarea>
+    <div style="font-size:11.5px;color:var(--ink3)">Fill-ins: {first_name} {ticket} {items} · ${(r.template||'').length} characters</div>
+    <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap">
+      <button class="btn btn-ghost btn-sm" onclick="gMSave(${i},${r.enabled})">💾 Save wording</button>
+      <button class="btn btn-ghost btn-sm" onclick="gMTest(${i},this)">📱 Send me a test</button>
+      <button class="btn btn-ghost btn-sm" style="color:var(--red)" onclick="gMDel(${i})">Delete</button></div></div>`).join('')}
+  <div class="card"><button class="btn btn-ghost" onclick="gM.rules.push({status:gM.statuses[0]||'',template:'Hi {first_name}, ',enabled:false});gMDraw()">+ Add a text for another status</button></div>
+  <div class="card"><div class="card-label">Texts sent (latest)</div>
+    ${(gM.log||[]).length?gM.log.map(x=>`<div style="border-top:1px solid var(--border);padding:6px 0;font-size:13px"><b>${esc(x.order_id||'')}</b> ${esc(x.customer||'')} · <span style="color:var(--ink3)">${esc(x.status)} · ${new Date(x.created_at).toLocaleString()}</span><div style="color:var(--ink2)">${esc(x.body||'')}</div></div>`).join(''):'<div class="empty">None yet.</div>'}</div>`;
+}
+async function gMSave(i, enabled){
+  const r=gM.rules[i];
+  const row={id:r.id, status:document.getElementById('gm-st-'+i).value, template:document.getElementById('gm-tx-'+i).value, enabled};
+  if(enabled && !r.enabled && !confirm('Turn ON the "'+row.status+'" text?\n\nTickets already in that status are skipped — only tickets that reach it from now on get the text.')){ gMDraw(); return; }
+  try{ const res=await gCall('msg_rule_save',{rule:row}); gM.rules[i]=res.rule; toast(enabled?'✅ Saved — ON':'Saved'); }catch(e){ toast('❌ '+e.message); }
+  gMDraw();
+}
+async function gMTest(i, btn){
+  const tpl=document.getElementById('gm-tx-'+i).value;
+  if(!gM.test_to){ toast('Enter your mobile at the top first'); return; }
+  btn.disabled=true;
+  try{ const r=await gCall('msg_test',{template:tpl, to:gM.test_to, ticket:gM.test_ticket}); toast('📱 Sent: '+r.body.slice(0,80)); }catch(e){ toast('❌ '+e.message); }
+  btn.disabled=false;
+}
+async function gMDel(i){
+  const r=gM.rules[i];
+  if(r.id && !confirm('Delete the "'+r.status+'" text?')) return;
+  try{ if(r.id) await gCall('msg_rule_delete',{id:r.id}); gM.rules.splice(i,1); gMDraw(); }catch(e){ toast('❌ '+e.message); }
 }
 
 </script>
