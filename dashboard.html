@@ -653,6 +653,17 @@ async function sb(path, opts={}){
 // Mobile connections drop the odd request. Retry a couple of times with a short
 // backoff before giving up — most failures clear on the second try.
 async function sbList(path, tries){
+  // The database returns at most 1,000 rows per request. When a page asks for more
+  // (limit=5000 / 20000), fetch it in 1,000-row pages so nothing is silently cut off.
+  const lm=/[?&]limit=(\d+)/.exec(path);
+  if(lm && +lm[1]>1000 && !/[?&]offset=/.test(path)){
+    const want=+lm[1], out=[];
+    for(let off=0; off<want; off+=1000){
+      const b=await sbList(path.replace(/([?&])limit=\d+/, '$1limit='+Math.min(1000,want-off))+'&offset='+off, tries);
+      out.push(...b); if(b.length<1000) break;
+    }
+    return out;
+  }
   let last;
   for(let i=0;i<(tries||3);i++){
     try{
@@ -1411,7 +1422,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-20-a';
+const APP_VERSION='2026-12-20-b';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -1541,12 +1552,14 @@ let lastExternalSync=null, statusMode='repairdesk';
 async function loadExternalStatus(){
   try{
     // Our own copy (source glint) is read only once we've switched over
-    const rows=await sbList('external_status?select=*&source=not.in.(glint)&limit=5000', 2);
+    // The database hands out at most 1,000 rows per request, so read page by page
+    const pageAll=async(q)=>{ const out=[]; for(let pg=0;pg<20;pg++){ const b=await sbList(q+'&order=key.asc,source.asc&limit=1000&offset='+(pg*1000), 2); if(!Array.isArray(b)) break; out.push(...b); if(b.length<1000) break; } return out; };
+    const rows=await pageAll('external_status?select=*&source=not.in.(glint)');
     if(!Array.isArray(rows)) return;
     const modeRow=rows.find(r=>r.source==='settings'&&r.key==='_status_mode');
     statusMode=(modeRow&&modeRow.status)||'repairdesk';
     if(statusMode==='glint'){
-      try{ const own=await sbList('external_status?select=key,status,updated_at&source=eq.glint&limit=10000',2);
+      try{ const own=await pageAll('external_status?select=key,status,updated_at&source=eq.glint');
         own.forEach(r=>rows.push({...r, source:'repairdesk'})); }catch(e){}
     }
     let newest=null;
@@ -13327,7 +13340,7 @@ function gCourierForm(oid, leg, run, change){
     <div class="field" style="margin-bottom:8px"><label>Pieces on this run</label>
       <div style="max-height:150px;overflow:auto;font-size:13px">${(t.devices||[]).map((d,i)=>{ const nm=String((d.device&&d.device.name)||d.device_name||'').trim(); const st=String(d.status&&d.status.name||'');
         const on=leg==='pickup'||/ready|deliver/i.test(st)||!(t.devices||[]).some(x=>/ready/i.test(String(x.status&&x.status.name||'')));
-        return `<label style="display:flex;gap:6px;align-items:center;padding:2px 0"><input type="checkbox" class="gc-pc" data-code="${esc((d.device&&d.device.id)||'')}" data-name="${esc(nm)}" ${on?'checked':''}> ${esc(nm)} <span style="color:var(--ink3);font-size:11.5px">${esc(st)}</span></label>`; }).join('')}</div></div>
+        return `<label style="display:flex;gap:6px;align-items:center;padding:2px 0"><input type="checkbox" class="gc-pc" data-code="${esc(d.id||'')}" data-name="${esc(nm)}" ${on?'checked':''}> ${esc(nm)} <span style="color:var(--ink3);font-size:11.5px">${esc(st)}</span></label>`; }).join('')}</div></div>
     <div id="gc-err" style="color:var(--red);font-size:12.5px;min-height:16px"></div>
     <button class="btn btn-gold" style="width:100%" id="gc-go" onclick="gCourierSave('${jsstr(oid)}','${leg}',${run},${change?'true':'false'})">${change?'Save changes in Scanovator':'Send to Scanovator'}</button>`);
 }
@@ -13336,7 +13349,7 @@ async function gCourierSave(oid, leg, run, overwrite){
   const err=document.getElementById('gc-err'), btn=document.getElementById('gc-go');
   const products=[...document.querySelectorAll('.gc-pc')].filter(x=>x.checked).map(x=>({code:x.dataset.code, description:x.dataset.name}));
   if(!products.length){ err.textContent='Tick at least one piece'; return; }
-  const params={number:oid, rd_id:t&&t.summary&&t.summary.id, leg, run, overwrite, fname:v('fname'), lname:v('lname'), cell:v('cell'), phone:v('phone'),
+  const params={number:oid, rd_id:t&&t.summary&&t.summary.id, leg, run, overwrite, fname:v('fname'), lname:v('lname'), cell:v('cell').replace(/\D/g,'').replace(/^1(?=\d{10}$)/,''), phone:v('phone').replace(/\D/g,'').replace(/^1(?=\d{10}$)/,''),
     customer_code:String((t&&t.summary&&t.summary.customer&&t.summary.customer.cid)||''), street_address:v('street'), unit:v('unit'), city:v('city'), state:v('state'), zip:v('zip'),
     total_boxes:v('boxes'), date:v('date'), from:v('from'), to:v('to'), collect:leg==='delivery'?v('collect'):0, notes:v('notes'), products};
   btn.disabled=true; btn.textContent='Sending…'; err.textContent='';
