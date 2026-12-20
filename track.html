@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Your order — Glint Lacquer</title>
+<style>
+  :root{--ink:#1c1b19;--ink2:#4a4741;--ink3:#8a857c;--bg:#f6f3ee;--card:#fff;--gold:#b8892f;--green:#2f8a55;--line:#e7e1d6}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--ink)}
+  .wrap{max-width:560px;margin:0 auto;padding:28px 18px 48px}
+  .brand{font-weight:800;letter-spacing:.14em;font-size:13px;color:var(--gold);text-transform:uppercase}
+  h1{font-size:24px;margin:6px 0 2px}
+  .sub{color:var(--ink3);font-size:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:16px}
+  .label{font-size:11.5px;font-weight:700;letter-spacing:.08em;color:var(--ink3);text-transform:uppercase;margin-bottom:10px}
+  .piece{padding:12px 0;border-top:1px solid var(--line)}
+  .label+.piece{border-top:0;padding-top:2px}
+  .pname{font-weight:700;font-size:15px}
+  .pstat{font-size:13.5px;margin-top:3px;color:var(--ink2)}
+  .bar{display:flex;gap:4px;margin-top:8px}
+  .bar span{flex:1;height:5px;border-radius:3px;background:var(--line)}
+  .bar span.on{background:var(--gold)}
+  .bar.done span.on{background:var(--green)}
+  .run{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:14px}
+  .label+.run{border-top:0}
+  a.btn{display:inline-block;margin-top:6px;background:var(--gold);color:#fff;text-decoration:none;border-radius:9px;padding:9px 14px;font-weight:700;font-size:14px}
+  .muted{color:var(--ink3);font-size:13px}
+  .err{text-align:center;padding:40px 10px;color:var(--ink2)}
+</style>
+</head>
+<body>
+<div class="wrap" id="app"><div class="err">Loading your order…</div></div>
+<script>
+const URL_='https://pohjqjihxnikzpbqeevn.supabase.co/functions/v1/quick-responder';
+const KEY='sb_publishable_qwe9QzcFlwuNIPAqbhPjKg_LazIReyE';
+const STEPS=['pickup','received','working','ready','done'];
+const STEP_OF={pickup:0,received:1,estimate:1,hold:2,working:2,ready:3,out:3,done:4,cancelled:-1};
+const RUN={scheduled:'Scheduled',onway:'Driver is on the way',picked:'Collected',done:'Completed',failed:'Rescheduling'};
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function load(){
+  const k=new URLSearchParams(location.search).get('k')||'';
+  const el=document.getElementById('app');
+  try{
+    const r=await fetch(URL_,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+KEY,'apikey':KEY},body:JSON.stringify({action:'track',token:k})});
+    const d=await r.json();
+    if(!d.ok){ el.innerHTML='<div class="brand">Glint Lacquer</div><div class="err">'+esc(d.error||'This link is not valid.')+'</div>'; return; }
+    const pcs=d.pieces||[];
+    const pieces=pcs.map(p=>{
+      const st=STEP_OF[p.stage]; const done=p.stage==='done';
+      const bar=st>=0?'<div class="bar'+(done?' done':'')+'">'+STEPS.map((_,i)=>'<span class="'+(i<=st?'on':'')+'"></span>').join('')+'</div>':'';
+      return '<div class="piece"><div class="pname">'+esc(p.name)+'</div><div class="pstat">'+esc(p.label)+'</div>'+bar+'</div>';
+    }).join('');
+    const runs=(d.runs||[]).map(x=>'<div class="run"><div><b>'+(x.leg==='pickup'?'Pickup from you':'Delivery to you')+'</b><div class="muted">'+esc(RUN[x.state]||x.state)+(x.done?' · '+esc(x.done):x.eta?' · arriving around '+esc(x.eta):'')+'</div>'
+      +(x.track_url?'<a class="btn" href="'+esc(x.track_url)+'" target="_blank" rel="noopener">See the driver live</a>':'')+'</div></div>').join('');
+    el.innerHTML='<div class="brand">Glint Lacquer</div><h1>Order '+esc(d.number)+'</h1>'
+      +'<div class="sub">'+(d.first_name?'Hi '+esc(d.first_name)+' — ':'')+'here’s where your pieces are.'+(d.created?' Opened '+esc(new Date(d.created+'T12:00:00').toLocaleDateString([], {month:'long',day:'numeric',year:'numeric'}))+'.':'')+'</div>'
+      +'<div class="card"><div class="label">Your pieces ('+pcs.length+')</div>'+(pieces||'<div class="muted">No pieces on this order yet.</div>')
+      +'<div class="muted" style="margin-top:10px">Picked up → Received → Being worked on → Ready → Delivered</div></div>'
+      +(runs?'<div class="card"><div class="label">Courier</div>'+runs+'</div>':'')
+      +'<div class="muted" style="text-align:center;margin-top:22px">Questions? Call or text us at (845) 251-4722.</div>';
+  }catch(e){ el.innerHTML='<div class="brand">Glint Lacquer</div><div class="err">We couldn’t load your order right now. Please try again in a minute.</div>'; }
+}
+load();
+</script>
+</body>
+</html>

@@ -548,6 +548,7 @@ const NAV_ITEMS = [
   {route:'gprice', label:'Price list (new)', icon:'🏷️'},
   {route:'gtax', label:'Sales tax', icon:'🧮'},
   {route:'gmsg', label:'Customer texts', icon:'💬'},
+  {route:'gstatus', label:'Statuses', icon:'🏷️'},
 ];
 
 // ========================================================================
@@ -1189,7 +1190,7 @@ function isOwner(){ return myLevel()==='owner'; }
 // bills repairs onto invoices sees them, without seeing KPIs or any other money.
 let _moneyScope=null;
 function canSeeMoney(){ return isOwner() || (_moneyScope==='repairs' && !!(me && me.repair_costs)); }
-const MANAGER_HIDDEN=['kpi','inventory','costs','ask','workers','settings','stores','payments','roadmap','gcust','gticket','gprice','gpay','greceipt','gtax','gmsg'];
+const MANAGER_HIDDEN=['kpi','inventory','costs','ask','workers','settings','stores','payments','roadmap','gcust','gticket','gprice','gpay','greceipt','gtax','gmsg','gstatus'];
 const STAFF_PAGES=['orders','order','item','pipeline','inbox','priority','hold','boxes','photofind'];
 function canOpen(route){
   const lv=myLevel();
@@ -1391,7 +1392,7 @@ function navigate(hash){
 function currentRoute(){ return (location.hash.replace(/^#\/?/,'').split('/')[0])||'live'; }
 function currentParam(){ const p=location.hash.replace(/^#\/?/,'').split('/')[1]; return p?decodeURIComponent(p):null; }
 
-const ROUTE_LABELS={gmsg:'Customer texts',gtax:'Sales tax',greceipt:'Receipt',gpay:'Take payment',gcust:'Customers (new)',gticket:'Tickets (new)',gprice:'Price list (new)',leads:'Leads & Calls',live:'Live',pipeline:'Pipeline',repairs:'Repairs',kpi:'Weekly KPIs',inventory:'Inventory Costs',inbox:'Inbox',boxes:'Boxes',priority:'What to Work On',costs:'Costs',photofind:'Find by Photo',hold:'On Hold',ask:'Ask Glint',attention:'Needs Attention',timeline:'Day Timeline',production:'Production',print:'Print Labels',reports:'Reports',insights:'Insights',orders:'Orders',history:'History',workers:'Workers',labels:'Labels',settings:'Settings',item:'Item',order:'Order',worker:'Worker',stat:'Live'};
+const ROUTE_LABELS={gstatus:'Statuses',gmsg:'Customer texts',gtax:'Sales tax',greceipt:'Receipt',gpay:'Take payment',gcust:'Customers (new)',gticket:'Tickets (new)',gprice:'Price list (new)',leads:'Leads & Calls',live:'Live',pipeline:'Pipeline',repairs:'Repairs',kpi:'Weekly KPIs',inventory:'Inventory Costs',inbox:'Inbox',boxes:'Boxes',priority:'What to Work On',costs:'Costs',photofind:'Find by Photo',hold:'On Hold',ask:'Ask Glint',attention:'Needs Attention',timeline:'Day Timeline',production:'Production',print:'Print Labels',reports:'Reports',insights:'Insights',orders:'Orders',history:'History',workers:'Workers',labels:'Labels',settings:'Settings',item:'Item',order:'Order',worker:'Worker',stat:'Live'};
 
 function renderBreadcrumb(){
   const route=currentRoute(), param=currentParam();
@@ -1410,7 +1411,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-19-a';
+const APP_VERSION='2026-12-20-a';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -1477,6 +1478,7 @@ const ROUTE_RENDERERS={
   greceipt: renderGReceiptPage,
   gtax: renderGTaxPage,
   gmsg: renderGMsgPage,
+  gstatus: renderGStatusPage,
   timeline: renderTimelinePage,
   production: renderProductionPage,
   costs: renderCostsPage,
@@ -1535,11 +1537,18 @@ async function loadWorkers(){
 async function loadRoles(){ roles=await sbList('roles?select=*&order=name.asc'); }
 // Statuses are kept fresh on the server by a scheduled job, so the dashboard just
 // reads them — no API calls, works on every device, current even after being closed.
-let lastExternalSync=null;
+let lastExternalSync=null, statusMode='repairdesk';
 async function loadExternalStatus(){
   try{
-    const rows=await sbList('external_status?select=*&limit=5000', 2);
+    // Our own copy (source glint) is read only once we've switched over
+    const rows=await sbList('external_status?select=*&source=not.in.(glint)&limit=5000', 2);
     if(!Array.isArray(rows)) return;
+    const modeRow=rows.find(r=>r.source==='settings'&&r.key==='_status_mode');
+    statusMode=(modeRow&&modeRow.status)||'repairdesk';
+    if(statusMode==='glint'){
+      try{ const own=await sbList('external_status?select=key,status,updated_at&source=eq.glint&limit=10000',2);
+        own.forEach(r=>rows.push({...r, source:'repairdesk'})); }catch(e){}
+    }
     let newest=null;
     rows.forEach(r=>{
       if(r.source==='scanovator'){
@@ -11091,7 +11100,7 @@ async function renderOrderDetailPage(oid){
   }catch(e){}
 
   let html=`<div class="page-head"><div><div class="page-title">${esc(oid)}</div><div class="page-sub">${esc(customer||(t?getCustomerName(t):'—'))}</div></div>
-    <div style="display:flex;gap:6px;flex-wrap:wrap">${isOwner()&&t&&t.summary&&t.summary.id?`<button class="btn btn-gold btn-sm" onclick="navigate('${h('gpay',t.summary.id)}')">💵 Take payment</button><button class="btn btn-ghost btn-sm" onclick="navigate('${h('gticket','edit-'+t.summary.id)}')">✏️ Edit ticket</button>`:''}
+    <div style="display:flex;gap:6px;flex-wrap:wrap">${isOwner()&&t&&t.summary&&t.summary.id?`<button class="btn btn-gold btn-sm" onclick="navigate('${h('gpay',t.summary.id)}')">💵 Take payment</button><button class="btn btn-ghost btn-sm" onclick="navigate('${h('gticket','edit-'+t.summary.id)}')">✏️ Edit ticket</button><button class="btn btn-ghost btn-sm" onclick="gTrackLink('${jsstr(oid)}',${parseInt(t.summary.id,10)||0})">🔗 Tracking link</button>`:''}
     <button class="btn btn-ghost btn-sm" onclick="navigate('${h('orders')}')">← Back to Orders</button></div></div>`;
 
   if(t){
@@ -11145,6 +11154,11 @@ async function renderOrderDetailPage(oid){
         ${isOwner()&&sm.id&&paid>0.009?`<div style="margin-top:6px"><button class="btn btn-ghost btn-sm" onclick="navigate('${h('gpay','refund-'+sm.id)}')">↩ Refund a payment</button></div>`:''}</div>`
         :'<div style="font-size:12.5px;color:var(--ink3);margin-top:8px">No payments yet.</div>'}
     </div>`;
+  }
+  if(t && t.summary && isOwner()){
+    const gc=_gCour[oid]=Object.assign(_gCour[oid]||{}, {t});
+    html+=gCourierCard(t, oid);
+    if(!gc.runs && !gc.busy && !gc.err && (gPin||bcPin)) setTimeout(()=>gCourierLoad(oid),60);
   }
   { const sm=scanovMediaHtml(oid); if(sm) html+='<div class="card">'+sm.replace('margin-top:14px','margin-top:0')+'</div>'; }
 
@@ -11626,6 +11640,16 @@ function holdStatusMap(){
 }
 async function setRepairDeskStatus(itemId, statusName){
   if(!statusName) return {skipped:true};
+  if(statusMode==='glint'){
+    // After the switch: statuses are ours — saved without RepairDesk
+    try{
+      const key=(String(itemId).match(/^T-\d+-\d+/)||[])[0];
+      if(!key) return {ok:false, why:'unknown piece'};
+      const r=await edgeCall({action:'status_set', who:meName(), keys:[key], status:statusName});
+      const j=await r.json(); if(j.ok){ rdStatus[key]=statusName; return {ok:true}; }
+      return {ok:false, why:j.error||''};
+    }catch(e){ return {ok:false, why:e.message||String(e)}; }
+  }
   try{
     const oid=orderIdOf(itemId);
     const tid=await resolveTicketId(oid);
@@ -12471,7 +12495,7 @@ let gPin='', gCat=null, gStatus=null, gCustQ='', gCustRows=null, gCust=null, gT=
 const G_SOURCES=['WhatsApp','Phone','Email','Web'];
 const G_TAX={'NY Sales Tax':8.375,'Out Of State':0,'Tax Exempt':0};
 const G_BOXES=(()=>{ const o=[]; for(let a=1;a<=10;a++) for(let b=a;b<=10;b++) o.push(a+'/'+b); return o; })();
-const G_ROUTES=['gcust','gprice','gticket','gpay','greceipt','gtax','gmsg'];
+const G_ROUTES=['gcust','gprice','gticket','gpay','greceipt','gtax','gmsg','gstatus'];
 window.addEventListener('hashchange',()=>{ if(!G_ROUTES.includes(currentRoute())) gPin=''; });
 
 async function gCall(op, params){
@@ -13241,6 +13265,176 @@ async function gMDel(i){
   const r=gM.rules[i];
   if(r.id && !confirm('Delete the "'+r.status+'" text?')) return;
   try{ if(r.id) await gCall('msg_rule_delete',{id:r.id}); gM.rules.splice(i,1); gMDraw(); }catch(e){ toast('❌ '+e.message); }
+}
+
+// ---------------- Courier (Scanovator) on the ticket page ----------------
+// Pickup = PI<ticket>P1, delivery = DE<ticket>P1 — the same numbers RepairDesk uses, so the
+// status sync, the Pipeline and the courier photos keep working unchanged.
+let _gCour={};   // oid -> {t, runs, err, busy}
+const G_RUN_STATE={scheduled:'Scheduled',onway:'Driver on the way',picked:'Collected',done:'Done',failed:'Failed / returned'};
+function gCourierCard(t, oid){
+  const c=_gCour[oid]||{};
+  const n=String(oid).replace(/\D/g,'');
+  let body;
+  if(c.busy) body='<div style="font-size:13px;color:var(--ink3)">Checking Scanovator…</div>';
+  else if(c.err) body=`<div style="font-size:13px;color:var(--red)">${esc(c.err)}</div>`;
+  else if(c.runs){
+    body=c.runs.length?c.runs.map(r=>`<div style="border-top:1px solid var(--border);padding:7px 0;font-size:13px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+        <b>${r.leg==='pickup'?'📥 Pickup':'📤 Delivery'}</b><span style="color:var(--ink3)">${esc(r.ref)}</span>
+        <span style="font-weight:700;color:${r.state==='done'?'var(--green)':r.state==='failed'?'var(--red)':'var(--blue)'}">${esc(G_RUN_STATE[r.state]||r.state)}</span>
+        ${r.done?`<span>${esc(r.done)}</span>`:r.eta?`<span>ETA ${esc(r.eta)}</span>`:''}${r.driver?`<span style="color:var(--ink3)">${esc(r.driver)}</span>`:''}
+        ${r.items&&r.items.length?`<span style="color:var(--ink3);font-size:12px">${esc(r.items.join(', '))}</span>`:''}
+        ${r.state!=='done'?`<button class="btn btn-ghost btn-sm" onclick="gCourierForm('${jsstr(oid)}','${r.leg}',${/P2$/.test(r.ref)?2:1},true)">✏️ Change</button>`:''}
+      </div>`).join(''):'<div style="font-size:13px;color:var(--ink3)">No pickup or delivery in Scanovator for this ticket yet.</div>';
+  } else body='<div style="font-size:13px;color:var(--ink3)">Not checked yet.</div>';
+  const has=(leg)=>(c.runs||[]).some(r=>r.leg===leg&&/P1$/.test(r.ref));
+  return `<div class="card" id="g-courier"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+      <div class="card-label" style="margin:0">🚚 Courier (Scanovator) <span style="font-size:10.5px;font-weight:800;background:#dbeafe;color:#1e40af;border-radius:6px;padding:1px 6px">NEW</span></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        ${c.runs?'':`<button class="btn btn-ghost btn-sm" onclick="gCourierLoad('${jsstr(oid)}')">Check Scanovator</button>`}
+        <button class="btn btn-gold btn-sm" onclick="gCourierForm('${jsstr(oid)}','pickup',${has('pickup')?2:1},false)">📥 Schedule pickup</button>
+        <button class="btn btn-gold btn-sm" onclick="gCourierForm('${jsstr(oid)}','delivery',${has('delivery')?2:1},false)">📤 Schedule delivery</button></div></div>${body}</div>`;
+}
+function gCourierRedraw(oid){ const el=document.getElementById('g-courier'); const c=_gCour[oid]; if(el&&c&&c.t) el.outerHTML=gCourierCard(c.t,oid); }
+async function gCourierLoad(oid){
+  const c=_gCour[oid]=_gCour[oid]||{}; c.busy=true; c.err=''; gCourierRedraw(oid);
+  try{ const j=await gCall('scan_get',{number:oid}); c.runs=j.runs||[]; }catch(e){ c.err=e.message||String(e); }
+  c.busy=false; gCourierRedraw(oid);
+}
+function gCourierForm(oid, leg, run, change){
+  const c=_gCour[oid]||{}, t=c.t; if(!t||!t.summary){ toast('Ticket not loaded yet'); return; }
+  const cu=t.summary.customer||{}, sm=t.summary, iv=sm.invoice||{};
+  const old=change?(c.runs||[]).find(r=>r.leg===leg&&r.ref.endsWith('P'+run)):null;
+  // Balance still owed — what the driver collects on a delivery
+  const pays=[...(Array.isArray(iv.payments)?iv.payments:[])];
+  const total=rdMoney(sm.total)||0, paid=pays.reduce((a,p)=>a+(rdMoney(p.amount)||0),0);
+  const due=iv.isInvoice?(rdMoney(iv.amount_due)||0):Math.max(0,Math.round((total-paid)*100)/100);
+  const tm=new Date(Date.now()+864e5), ymd=tm.getFullYear()+'-'+String(tm.getMonth()+1).padStart(2,'0')+'-'+String(tm.getDate()).padStart(2,'0');
+  const boxes=new Set((t.devices||[]).map(d=>((d.custom_fields||[]).find(f=>f&&f.name==='boxnumber')||{}).value).filter(Boolean)).size||1;
+  const f=(id,label,val,type,extra)=>`<div class="field" style="margin-bottom:8px;${extra||''}"><label>${label}</label><input id="gc-${id}" type="${type||'text'}" value="${esc(val==null?'':val)}"></div>`;
+  const ref=(leg==='pickup'?'PI':'DE')+String(oid).replace(/\D/g,'')+'P'+run;
+  openModal(`<span class="modal-close" onclick="closeModal()">✕</span>
+    <h3 style="margin-bottom:4px">${change?'Change':'Schedule'} ${leg==='pickup'?'pickup from':'delivery to'} the customer</h3>
+    <div style="font-size:12.5px;color:var(--ink3);margin-bottom:10px">${esc(oid)} · Scanovator order ${esc(ref)}${run===2?' (second run)':''}</div>
+    <div style="display:flex;gap:8px">${f('fname','First name',old?old.name.split(' ')[0]:cu.first_name,'','flex:1')}${f('lname','Last name',old?old.name.split(' ').slice(1).join(' '):cu.last_name,'','flex:1')}</div>
+    <div style="display:flex;gap:8px">${f('cell','Cell',old?old.phone:(cu.mobile||''),'','flex:1')}${f('phone','Other phone',cu.phone||'','','flex:1')}</div>
+    ${f('street','Street address',old?old.street_address:(cu.address1||''))}
+    <div style="display:flex;gap:8px">${f('unit','Apt / unit / door',old?old.unit:(cu.address2||''),'','flex:1')}${f('city','City',old?old.city:(cu.city||''),'','flex:1')}</div>
+    <div style="display:flex;gap:8px">${f('state','State',old?old.state_:(cu.state||'NY'),'','flex:1')}${f('zip','ZIP',old?old.zip:(cu.postcode||''),'','flex:1')}${f('boxes','Boxes',old?old.boxes:boxes,'number','flex:1')}</div>
+    <div style="display:flex;gap:8px">${f('date','Date',ymd,'date','flex:2')}${f('from','From (optional)','','time','flex:1')}${f('to','To (optional)','','time','flex:1')}</div>
+    ${leg==='delivery'?f('collect','Driver collects $ (0 = nothing)',due>0.009?due.toFixed(2):'0','number'):''}
+    <div class="field" style="margin-bottom:8px"><label>Notes for the driver</label><textarea id="gc-notes" rows="2" style="width:100%">${esc(old?old.notes:'')}</textarea></div>
+    <div class="field" style="margin-bottom:8px"><label>Pieces on this run</label>
+      <div style="max-height:150px;overflow:auto;font-size:13px">${(t.devices||[]).map((d,i)=>{ const nm=String((d.device&&d.device.name)||d.device_name||'').trim(); const st=String(d.status&&d.status.name||'');
+        const on=leg==='pickup'||/ready|deliver/i.test(st)||!(t.devices||[]).some(x=>/ready/i.test(String(x.status&&x.status.name||'')));
+        return `<label style="display:flex;gap:6px;align-items:center;padding:2px 0"><input type="checkbox" class="gc-pc" data-code="${esc((d.device&&d.device.id)||'')}" data-name="${esc(nm)}" ${on?'checked':''}> ${esc(nm)} <span style="color:var(--ink3);font-size:11.5px">${esc(st)}</span></label>`; }).join('')}</div></div>
+    <div id="gc-err" style="color:var(--red);font-size:12.5px;min-height:16px"></div>
+    <button class="btn btn-gold" style="width:100%" id="gc-go" onclick="gCourierSave('${jsstr(oid)}','${leg}',${run},${change?'true':'false'})">${change?'Save changes in Scanovator':'Send to Scanovator'}</button>`);
+}
+async function gCourierSave(oid, leg, run, overwrite){
+  const c=_gCour[oid]||{}, t=c.t; const v=id=>((document.getElementById('gc-'+id)||{}).value||'').trim();
+  const err=document.getElementById('gc-err'), btn=document.getElementById('gc-go');
+  const products=[...document.querySelectorAll('.gc-pc')].filter(x=>x.checked).map(x=>({code:x.dataset.code, description:x.dataset.name}));
+  if(!products.length){ err.textContent='Tick at least one piece'; return; }
+  const params={number:oid, rd_id:t&&t.summary&&t.summary.id, leg, run, overwrite, fname:v('fname'), lname:v('lname'), cell:v('cell'), phone:v('phone'),
+    customer_code:String((t&&t.summary&&t.summary.customer&&t.summary.customer.cid)||''), street_address:v('street'), unit:v('unit'), city:v('city'), state:v('state'), zip:v('zip'),
+    total_boxes:v('boxes'), date:v('date'), from:v('from'), to:v('to'), collect:leg==='delivery'?v('collect'):0, notes:v('notes'), products};
+  btn.disabled=true; btn.textContent='Sending…'; err.textContent='';
+  try{
+    const j=await gCall('scan_create', params);
+    closeModal(); toast(`✓ ${leg==='pickup'?'Pickup':'Delivery'} ${j.updated?'updated':'sent'} to Scanovator (${j.ref})`);
+    gCourierLoad(oid);
+  }catch(e){
+    btn.disabled=false; btn.textContent=overwrite?'Save changes in Scanovator':'Send to Scanovator';
+    err.textContent=(e.message||String(e))+(/already exists/.test(e.message||'')?' Use ✏️ Change on it instead.':'');
+  }
+}
+
+// ---------------- Customer tracking link ----------------
+const TRACK_BASE='https://thedesktopny.github.io/silver-tracker/track.html?k=';
+async function gTrackLink(oid, rdId){
+  let j; try{ j=await gCall('track_link',{number:oid, rd_id:rdId}); }catch(e){ toast(e.message||String(e)); return; }
+  const url=TRACK_BASE+j.token, t=(_gCour[oid]||{}).t, mob=t&&t.summary&&t.summary.customer&&t.summary.customer.mobile||'';
+  openModal(`<span class="modal-close" onclick="closeModal()">✕</span><h3 style="margin-bottom:6px">Tracking link for ${esc(oid)}</h3>
+    <div style="font-size:12.5px;color:var(--ink3);margin-bottom:10px">The customer opens it to see each piece and the courier. It shows the first name only — no prices, no address.</div>
+    <input id="gt-url" value="${esc(url)}" readonly style="width:100%;font-size:13px" onclick="this.select()">
+    <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+      <button class="btn btn-ghost btn-sm" onclick="navigator.clipboard.writeText(document.getElementById('gt-url').value).then(()=>toast('✓ Copied'))">📋 Copy</button>
+      <a class="btn btn-ghost btn-sm" href="${esc(url)}" target="_blank">👁 Open</a></div>
+    <div class="field" style="margin-top:12px"><label>Text it to the customer</label>
+      <div style="display:flex;gap:6px"><input id="gt-mob" value="${esc(mob)}" style="flex:1"><button class="btn btn-gold btn-sm" id="gt-send" onclick="gTrackSend('${jsstr(oid)}',${parseInt(rdId,10)||0})">📱 Send text</button></div>
+      <textarea id="gt-txt" rows="2" style="width:100%;margin-top:6px;font-size:13px">Hi${t&&t.summary&&t.summary.customer&&t.summary.customer.first_name?' '+esc(t.summary.customer.first_name):''}, you can follow your Glint Lacquer order ${esc(oid)} here: ${esc(url)}</textarea></div>`);
+}
+async function gTrackSend(oid, rdId){
+  const b=document.getElementById('gt-send'); b.disabled=true; b.textContent='Sending…';
+  try{ await gCall('track_text',{rd_id:rdId, mobile:document.getElementById('gt-mob').value.trim(), url:document.getElementById('gt-url').value, text:document.getElementById('gt-txt').value}); closeModal(); toast('✓ Text sent'); }
+  catch(e){ b.disabled=false; b.textContent='📱 Send text'; toast(e.message||String(e)); }
+}
+
+// ---------------- Our own statuses ----------------
+// The list of statuses we'll use after leaving RepairDesk, and what the customer sees for each.
+// Today every piece's RepairDesk status is also copied into our own records (with history), so
+// on switch day nothing is lost — flip "Statuses come from" to Glint and RepairDesk isn't needed.
+const G_STAGES=[['pickup','Pickup being arranged'],['received','Received at Glint'],['estimate','Waiting for your approval'],['working','Being worked on'],['hold','On hold — we\'ll be in touch'],['ready','Ready'],['out','Out for delivery'],['done','Delivered / picked up'],['cancelled','Cancelled'],['hidden','Don\'t show the customer']];
+function gStageGuess(s){ const x=String(s||'').toLowerCase();
+  if(/cancel|declin/.test(x)) return 'cancelled'; if(/deliver(ed)?$|picked up|^completed?$/.test(x)) return 'done'; if(/on way|out for/.test(x)) return 'out';
+  if(/ready/.test(x)) return 'ready'; if(/estimate/.test(x)) return 'estimate'; if(/issue|hold|wait/.test(x)) return 'hold';
+  if(/schedule pickup|pickup/.test(x)) return 'pickup'; if(/^new$|received|arrived/.test(x)) return 'received'; return 'working'; }
+let gStList=null, gStMode='repairdesk';
+async function renderGStatusPage(){
+  const el=document.getElementById('content');
+  el.innerHTML=gHead('Statuses','Our own list of piece statuses — and what the customer sees on the tracking link for each.')+'<div id="g-body"><div class="card"><div class="empty">Loading…</div></div></div>';
+  try{
+    gStList=await sbList('glint_statuses?select=*&order=sort.asc,name.asc',2);
+    const m=await sbList('external_status?select=status&source=eq.settings&key=eq._status_mode',2); gStMode=(m[0]&&m[0].status)||'repairdesk';
+  }catch(e){ document.getElementById('g-body').innerHTML='<div class="card"><div class="empty">Run <strong>add-courier-status-tracking.sql</strong> in Supabase once, then reload.</div></div>'; return; }
+  gStDraw();
+}
+function gStDraw(){
+  const b=document.getElementById('g-body'); if(!b) return;
+  const used={}; Object.values(rdStatus||{}).forEach(s=>{ used[s]=(used[s]||0)+1; });
+  b.innerHTML=`<div class="card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center">
+      <div><div class="card-label" style="margin:0">Statuses come from</div>
+        <div style="font-size:15px;font-weight:800;margin-top:4px">${gStMode==='glint'?'🟢 Glint (our own)':'RepairDesk (today)'}</div>
+        <div style="font-size:12.5px;color:var(--ink3);margin-top:3px">${gStMode==='glint'?'Status changes are saved in our own records only.':'Every RepairDesk status is also copied into our own records, with history — ready for switch day.'}</div></div>
+      <button class="btn ${gStMode==='glint'?'btn-ghost':'btn-ghost'} btn-sm" onclick="gStSwitch()">${gStMode==='glint'?'↩ Back to RepairDesk':'Switch to our own (switch day only)'}</button></div></div>
+    <div class="card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+      <div class="card-label" style="margin:0">Our statuses (${gStList.length})</div>
+      <div style="display:flex;gap:6px"><button class="btn btn-ghost btn-sm" onclick="gStFill()">⤓ Fill from RepairDesk</button><button class="btn btn-gold btn-sm" onclick="gStAdd()">+ Add</button></div></div>
+      ${gStList.length?`<div style="font-size:12px;color:var(--ink3);display:flex;gap:8px;padding:0 0 4px"><span style="flex:2">Status</span><span style="flex:2">Customer sees</span><span style="width:60px">Pieces now</span><span style="width:80px"></span></div>`+
+      gStList.map(s=>`<div style="display:flex;gap:8px;align-items:center;border-top:1px solid var(--border);padding:6px 0;font-size:13px;${s.active===false?'opacity:.5':''}">
+        <span style="flex:2;font-weight:700">${esc(s.name)}</span>
+        <select style="flex:2;padding:4px;font-size:12.5px" onchange="gStSet(${s.id},{stage:this.value})">${G_STAGES.map(g=>`<option value="${g[0]}"${g[0]===(s.stage||'working')?' selected':''}>${esc(g[1])}</option>`).join('')}</select>
+        <span style="width:60px;color:var(--ink3)">${used[s.name]||0}</span>
+        <span style="width:80px;display:flex;gap:4px"><button class="btn btn-ghost btn-sm" title="Hide / show" onclick="gStSet(${s.id},{active:${s.active===false?'true':'false'}})">${s.active===false?'Show':'Hide'}</button></span></div>`).join('')
+      :'<div class="empty">No statuses yet — press <b>Fill from RepairDesk</b> to start from the ones in use today.</div>'}</div>`;
+}
+async function gStFill(){
+  const names=new Set([...(await loadRdStatuses()||[]), ...Object.values(rdStatus||{})].map(x=>String(x||'').trim()).filter(Boolean));
+  const have=new Set(gStList.map(s=>s.name.toLowerCase()));
+  const rows=[...names].filter(n=>!have.has(n.toLowerCase())).map((n,i)=>({name:n, stage:gStageGuess(n), sort:gStList.length+i}));
+  if(!rows.length){ toast('All RepairDesk statuses are already here'); return; }
+  const r=await sb('glint_statuses',{method:'POST',headers:{'Prefer':'return=minimal'},body:JSON.stringify(rows)});
+  if(!r.ok){ toast('Could not save (HTTP '+r.status+')'); return; }
+  toast('✓ Added '+rows.length+' statuses — check what the customer sees for each'); renderGStatusPage();
+}
+async function gStAdd(){
+  const n=(prompt('New status name')||'').trim(); if(!n) return;
+  const r=await sb('glint_statuses',{method:'POST',headers:{'Prefer':'return=minimal'},body:JSON.stringify({name:n, stage:gStageGuess(n), sort:gStList.length})});
+  if(!r.ok){ toast('Could not save — is the name already there?'); return; } renderGStatusPage();
+}
+async function gStSet(id, patch){
+  const r=await sb('glint_statuses?id=eq.'+id,{method:'PATCH',headers:{'Prefer':'return=minimal'},body:JSON.stringify(patch)});
+  if(!r.ok){ toast('Could not save'); return; }
+  const s=gStList.find(x=>x.id===id); if(s) Object.assign(s,patch); gStDraw(); toast('✓ Saved');
+}
+async function gStSwitch(){
+  const to=gStMode==='glint'?'repairdesk':'glint';
+  if(to==='glint' && !confirm('Switch statuses to our own?\n\nOnly do this on switch day: from then on, status changes in the Control Room are NOT sent to RepairDesk.')) return;
+  if(to==='repairdesk' && !confirm('Go back to RepairDesk statuses?')) return;
+  const r=await sb('external_status?on_conflict=key,source',{method:'POST',headers:{'Prefer':'resolution=merge-duplicates,return=minimal'},body:JSON.stringify([{key:'_status_mode',source:'settings',status:to,meta:{by:meName()},updated_at:new Date().toISOString()}])});
+  if(!r.ok){ toast('Could not switch'); return; }
+  statusMode=to; await loadExternalStatus(); renderGStatusPage();
 }
 
 </script>
