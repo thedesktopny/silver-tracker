@@ -1410,7 +1410,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-17-a';
+const APP_VERSION='2026-12-19-a';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -8089,7 +8089,75 @@ async function renderRoadmapPage(){
   document.getElementById('content').innerHTML=`<div class="page-head"><div><div class="page-title">Roadmap</div>
     <div class="page-sub">Leaving RepairDesk — every step, who does it, and how we test it. Move each one along as it happens.</div></div></div>
     <div id="rm-body"><div class="card"><div class="empty">Loading…</div></div></div>`;
-  await rmLoad(); rmDraw();
+  await Promise.all([rmLoad(),riLoad()]); rmDraw();
+}
+// ---- Ideas & comments (anyone with Roadmap access can add; replies per idea) ----
+const RI_STATUS=[['new','New','var(--blue)'],['planned','Added to the plan','var(--orange)'],['done','Done','var(--green)'],['no','Not now','var(--ink3)']];
+let rmIdeas=null, riShowAll=false, riOpen=new Set(), riPending=null;
+async function riLoad(){ try{ rmIdeas=await sbList('roadmap_ideas?select=*&order=created_at.desc',2); }catch(e){ rmIdeas=false; } }
+function riStatus(k){ return RI_STATUS.find(s=>s[0]===k)||RI_STATUS[0]; }
+function riWhen(v){ return v?new Date(v).toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):''; }
+function riHtml(){
+  if(rmIdeas===false) return '<div class="card"><div class="card-label">💡 Ideas & comments</div><div class="empty">Run <strong>add-roadmap-ideas.sql</strong> in Supabase once, then reload.</div></div>';
+  const all=rmIdeas||[], steps=rmItems||[];
+  const nNew=all.filter(x=>x.status==='new').length;
+  const list=riShowAll?all:all.filter(x=>x.status==='new'||x.status==='planned');
+  const stepName=id=>{ const s=steps.find(i=>i.id===id); return s?s.title:''; };
+  return `<div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+      <div class="card-label" style="margin:0">💡 Ideas & comments${nNew?` <span style="color:var(--blue)">· ${nNew} new</span>`:''}</div>
+      <label style="font-size:12.5px;display:flex;gap:5px;align-items:center"><input type="checkbox" ${riShowAll?'checked':''} onchange="riShowAll=this.checked;rmDraw()"> Show done / not now</label></div>
+    <textarea id="ri-new" rows="2" style="width:100%;font-size:13px;padding:8px" placeholder="Write an idea, a suggestion or a comment about the system…"></textarea>
+    <div style="display:flex;gap:8px;margin-top:6px;align-items:center;flex-wrap:wrap">
+      <select id="ri-step" style="width:auto;max-width:100%;padding:5px 8px;font-size:12.5px"><option value="">About: the whole system</option>${steps.map(s=>`<option value="${s.id}">About: ${esc(s.title)}</option>`).join('')}</select>
+      <button class="btn btn-gold btn-sm" onclick="riAdd()">Add</button>
+      <span style="font-size:11.5px;color:var(--ink3)">Posting as ${esc(meName())}</span></div>
+    ${list.length?list.map(x=>{
+      const [k,l,c]=riStatus(x.status), reps=Array.isArray(x.replies)?x.replies:[], open=riOpen.has(x.id);
+      return `<div style="border-top:1px solid var(--border);padding:10px 0 6px;margin-top:10px">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--ink3)">
+          <strong style="color:var(--ink)">${esc(x.author||'')}</strong> · ${riWhen(x.created_at)}${x.step_id&&stepName(x.step_id)?` · about <em>${esc(stepName(x.step_id))}</em>`:''}
+          <select onchange="riSet(${x.id},{status:this.value})" style="margin-left:auto;width:auto;padding:3px 6px;font-size:11.5px;font-weight:700;color:${c};border-color:${c}">${RI_STATUS.map(s=>`<option value="${s[0]}"${s[0]===k?' selected':''}>${s[1]}</option>`).join('')}</select></div>
+        <div style="font-size:13.5px;margin:5px 0;white-space:pre-wrap">${esc(x.text||'')}</div>
+        ${reps.map(r=>`<div style="margin:4px 0 4px 14px;padding:6px 9px;background:var(--surface2);border-radius:8px;font-size:13px"><span style="font-size:11.5px;color:var(--ink3)"><strong>${esc(r.by||'')}</strong> · ${riWhen(r.at)}</span><div style="white-space:pre-wrap">${esc(r.text||'')}</div></div>`).join('')}
+        <div style="display:flex;gap:10px;font-size:12px;margin-left:14px">
+          <span class="clickable" style="color:var(--blue)" onclick="riToggle(${x.id})">💬 Reply</span>
+          ${x.status==='new'?`<span class="clickable" style="color:var(--blue)" onclick="riToStep(${x.id})">➕ Make it a roadmap step</span>`:''}
+          <span class="clickable" style="color:var(--ink3)" onclick="riDelete(${x.id})">🗑️ Delete</span></div>
+        ${open?`<div style="display:flex;gap:6px;margin:6px 0 0 14px"><input id="ri-r-${x.id}" style="flex:1;font-size:13px;padding:6px" placeholder="Write a reply…" onkeydown="if(event.key==='Enter')riReply(${x.id})"><button class="btn btn-gold btn-sm" onclick="riReply(${x.id})">Send</button></div>`:''}
+      </div>`; }).join(''):`<div style="font-size:12.5px;color:var(--ink3);padding-top:8px">No ideas yet${riShowAll?'':' open'}.</div>`}
+  </div>`;
+}
+function riToggle(id){ if(riOpen.has(id)) riOpen.delete(id); else riOpen.add(id); rmDraw(); setTimeout(()=>{const i=document.getElementById('ri-r-'+id); if(i) i.focus();},30); }
+async function riAdd(){
+  const t=(document.getElementById('ri-new')||{}).value||''; if(!t.trim()){ toast('Write the idea first'); return; }
+  const sv=(document.getElementById('ri-step')||{}).value;
+  const r=await sb('roadmap_ideas',{method:'POST',headers:{'Prefer':'return=minimal'},body:JSON.stringify({text:t.trim(), author:meName(), step_id:sv?+sv:null, status:'new', replies:[]})});
+  if(!r.ok){ toast('Could not save (HTTP '+r.status+')'); return; }
+  toast('✓ Added'); await riLoad(); rmDraw();
+}
+async function riSet(id, patch){
+  const row={...patch, updated_at:new Date().toISOString()};
+  const r=await sb('roadmap_ideas?id=eq.'+id,{method:'PATCH',headers:{'Prefer':'return=minimal'},body:JSON.stringify(row)});
+  if(!r.ok){ toast('Could not save'); return false; }
+  const x=(rmIdeas||[]).find(i=>i.id===id); if(x) Object.assign(x,row); rmDraw(); return true;
+}
+async function riReply(id){
+  const i=document.getElementById('ri-r-'+id), t=i?i.value.trim():''; if(!t) return;
+  await riLoad(); const x=(rmIdeas||[]).find(v=>v.id===id); if(!x) return;
+  const reps=(Array.isArray(x.replies)?x.replies:[]).concat([{by:meName(), at:new Date().toISOString(), text:t}]);
+  if(await riSet(id,{replies:reps})){ riOpen.delete(id); rmDraw(); toast('✓ Reply added'); }
+}
+async function riDelete(id){
+  if(!confirm('Delete this idea and its replies?')) return;
+  const r=await sb('roadmap_ideas?id=eq.'+id,{method:'DELETE'});
+  if(r.ok){ await riLoad(); rmDraw(); } else toast('Could not delete');
+}
+function riToStep(id){
+  const x=(rmIdeas||[]).find(i=>i.id===id); if(!x) return;
+  riPending=id; rmEdit(null,0);
+  const t=document.getElementById('rm-t'), d=document.getElementById('rm-d');
+  if(t) t.value=x.text.split('\n')[0].slice(0,90); if(d) d.value=x.text+' (idea from '+(x.author||'')+')';
 }
 function rmStatus(k){ return RM_STATUS.find(s=>s[0]===k)||RM_STATUS[0]; }
 function rmDraw(){
@@ -8110,7 +8178,7 @@ function rmDraw(){
           <label style="font-size:12.5px;display:flex;gap:5px;align-items:center"><input type="checkbox" ${rmHideDone?'checked':''} onchange="rmHideDone=this.checked;try{localStorage.setItem('glint_rm_hidedone',this.checked?'1':'0')}catch(e){};rmDraw()"> Hide done</label>
         </div></div>
       ${next?`<div style="font-size:13px;margin-top:10px">Next up: <strong>${esc(next.title)}</strong> <span style="color:var(--ink3)">— ${esc(next.owner||'')}</span></div>`:''}
-    </div>`+
+    </div>`+riHtml()+
     RM_PHASES.map((ph,pi)=>{
       let list=all.filter(x=>x.phase===pi);
       const pDone=list.filter(x=>x.status==='done').length, pTot=list.length;
@@ -8132,7 +8200,7 @@ function rmRowHtml(x){
   return `<div style="border-top:1px solid var(--border);padding:9px 10px;margin:0 -10px;${isDone?'background:rgba(34,160,90,.12);border-left:4px solid var(--green)':''}">
     <div style="display:flex;gap:10px;align-items:center">
       <select onchange="rmSet(${x.id},{status:this.value})" style="width:auto;padding:4px 7px;font-size:12px;font-weight:700;color:${c};border-color:${c}">${RM_STATUS.map(s=>`<option value="${s[0]}"${s[0]===k?' selected':''}>${s[1]}</option>`).join('')}</select>
-      <div class="clickable" style="flex:1;font-weight:600;${k==='done'?'color:var(--green)':''}" onclick="rmToggle(${x.id})">${open?'▾':'▸'} ${esc(x.title)}</div>
+      <div class="clickable" style="flex:1;font-weight:600;${k==='done'?'color:var(--green)':''}" onclick="rmToggle(${x.id})">${open?'▾':'▸'} ${esc(x.title)}${(()=>{const n=(rmIdeas||[]).filter(i=>i.step_id===x.id&&(i.status==='new'||i.status==='planned')).length;return n?` <span style="font-size:11px;color:var(--blue)">💡${n}</span>`:''})()}</div>
       <span style="font-size:11.5px;color:var(--ink3);white-space:nowrap">${esc(x.owner||'')}${x.status==='done'&&x.done_at?' · '+when(x.done_at):''}</span>
     </div>
     ${open?`<div style="margin:8px 0 2px 4px;font-size:13px">
@@ -8179,7 +8247,7 @@ async function rmSave(id){
   const r=id?await sb('roadmap?id=eq.'+id,{method:'PATCH',headers:{'Prefer':'return=minimal'},body:JSON.stringify(row)})
             :await sb('roadmap',{method:'POST',headers:{'Prefer':'return=minimal'},body:JSON.stringify(row)});
   if(!r.ok){ document.getElementById('rm-err').textContent='Could not save (HTTP '+r.status+')'; return; }
-  closeModal(); await rmLoad(); rmDraw();
+  closeModal(); if(!id&&riPending){ await riSet(riPending,{status:'planned'}); } riPending=null; await rmLoad(); rmDraw();
 }
 async function rmDelete(id){
   if(!confirm('Delete this step?')) return;
