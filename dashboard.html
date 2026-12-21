@@ -719,7 +719,14 @@ async function fetchRD(path, fresh){
   if(/^tickets\/\d+/.test(path) && d && d.data && d.data.summary){ try{ rememberGroup(d.data); }catch(e){} }
   return d;
 }
+// Read tickets from our own database instead of RepairDesk: always after the switch, or in
+// this browser only while testing ("Use our tickets here" on the Our tickets page).
+function ownSource(){ try{ return statusMode==='glint' || localStorage.getItem('glint_src')==='own'; }catch(e){ return statusMode==='glint'; } }
 async function fetchRDRaw(path, fresh){
+  if(ownSource() && /^(tickets(\/\d+)?|statuses)(\?|$)/.test(path)){
+    const r=await edgeCall({action:'own_api', path});
+    return await r.json();
+  }
   // Public CORS proxies cache aggressively, so anything added to a ticket after the
   // first fetch would keep showing the old version. A changing parameter defeats that.
   if(fresh){ path += (path.includes('?')?'&':'?') + '_t=' + Date.now(); }
@@ -1423,7 +1430,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-20-c';
+const APP_VERSION='2026-12-20-d';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -1551,6 +1558,14 @@ async function loadRoles(){ roles=await sbList('roles?select=*&order=name.asc');
 // Statuses are kept fresh on the server by a scheduled job, so the dashboard just
 // reads them — no API calls, works on every device, current even after being closed.
 let lastExternalSync=null, statusMode='repairdesk';
+function ownBanner(){
+  let b=document.getElementById('own-src-banner'); const on=(()=>{ try{ return localStorage.getItem('glint_src')==='own' && statusMode!=='glint'; }catch(e){ return false; } })();
+  if(!on){ if(b) b.remove(); return; }
+  if(!b){ b=document.createElement('div'); b.id='own-src-banner'; b.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:10px;z-index:9999;background:#1e40af;color:#fff;font-size:12.5px;font-weight:700;padding:6px 12px;border-radius:20px;box-shadow:0 2px 8px rgba(0,0,0,.25);cursor:pointer';
+    b.title='Click to go back to RepairDesk'; b.onclick=()=>{ if(confirm('Go back to reading tickets from RepairDesk in this browser?')){ localStorage.removeItem('glint_src'); location.reload(); } }; document.body.appendChild(b); }
+  b.textContent='🗄️ Test mode: tickets come from OUR database (this browser only) — click to turn off';
+}
+setTimeout(()=>{ try{ ownBanner(); }catch(e){} }, 1500);
 async function loadExternalStatus(){
   try{
     // Our own copy (source glint) is read only once we've switched over
@@ -13474,6 +13489,9 @@ function gOwnDraw(){
         <button class="btn btn-gold btn-sm" ${gOwn.busy?'disabled':''} onclick="gOwnCheck()">${gOwn.busy==='c'?'Checking…':'✓ Check against RepairDesk'}</button></div></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">${tile((s.tickets||0).toLocaleString(),'tickets')}${tile((s.pieces||0).toLocaleString(),'pieces')}${tile((s.extras||0).toLocaleString(),'extra charges')}${tile((s.payments||0).toLocaleString(),'payments')}${tile((s.notes||0).toLocaleString(),'notes')}${tile('T-'+(s.next_number||'—'),'next ticket number')}</div>
     <div style="font-size:12.5px;color:var(--ink3);margin-top:8px">Highest ticket T-${esc(s.highest||'—')} · ${(s.customers_linked||0).toLocaleString()} tickets linked to a customer in our Customers list</div></div>
+    <div class="card"><div class="card-label">Try the Control Room on our tickets</div>
+      <div style="font-size:13px;margin-bottom:8px">Turn this on to run <b>this browser only</b> on our own database — ticket pages, lists, search, <b>printing labels and scanning</b>. Staff and other computers keep using RepairDesk. Status changes and notes still go to RepairDesk until switch day.</div>
+      <label style="display:flex;gap:8px;align-items:center;font-weight:700;font-size:14px"><input type="checkbox" ${(()=>{try{return localStorage.getItem('glint_src')==='own'}catch(e){return false}})()?'checked':''} onchange="gOwnUseHere(this.checked)"> Use our tickets in this browser (test)</label></div>
     ${c?`<div class="card"><div class="card-label">Check: newest ${c.checked} tickets, ours vs RepairDesk live — ${c.matching===c.checked?'<span style="color:var(--green)">all match ✓</span>':`<span style="color:var(--red)">${c.checked-c.matching} differ</span>`}</div>
       <div style="font-size:12px;color:var(--ink3);margin-bottom:6px">A ticket changed in the last ~15 minutes can differ until the next copy — press "Copy changes now" and check again.</div>
       ${c.rows.map(r=>`<div style="border-top:1px solid var(--border);padding:6px 0;font-size:13px"><b>${esc(r.number)}</b> ${esc(r.customer||'')} <span style="color:var(--ink3)">${r.pieces??''} pcs · ${r.total!=null?'$'+Number(r.total).toFixed(2):''}</span>
@@ -13490,6 +13508,10 @@ async function gOwnCheck(){
   gOwn.busy='c'; gOwnDraw();
   try{ gOwn.chk=await gCall('own_check',{count:12}); }catch(e){ toast(e.message||String(e)); }
   gOwn.busy=''; gOwnDraw();
+}
+function gOwnUseHere(on){
+  try{ if(on) localStorage.setItem('glint_src','own'); else localStorage.removeItem('glint_src'); }catch(e){}
+  toast(on?'Test mode on — reloading with our tickets':'Back to RepairDesk — reloading'); setTimeout(()=>location.reload(),600);
 }
 
 </script>
