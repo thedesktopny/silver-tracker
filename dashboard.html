@@ -549,6 +549,7 @@ const NAV_ITEMS = [
   {route:'gtax', label:'Sales tax', icon:'🧮'},
   {route:'gmsg', label:'Customer texts', icon:'💬'},
   {route:'gstatus', label:'Statuses', icon:'🏷️'},
+  {route:'gown', label:'Our tickets', icon:'🗄️'},
 ];
 
 // ========================================================================
@@ -1201,7 +1202,7 @@ function isOwner(){ return myLevel()==='owner'; }
 // bills repairs onto invoices sees them, without seeing KPIs or any other money.
 let _moneyScope=null;
 function canSeeMoney(){ return isOwner() || (_moneyScope==='repairs' && !!(me && me.repair_costs)); }
-const MANAGER_HIDDEN=['kpi','inventory','costs','ask','workers','settings','stores','payments','roadmap','gcust','gticket','gprice','gpay','greceipt','gtax','gmsg','gstatus'];
+const MANAGER_HIDDEN=['kpi','inventory','costs','ask','workers','settings','stores','payments','roadmap','gcust','gticket','gprice','gpay','greceipt','gtax','gmsg','gstatus','gown'];
 const STAFF_PAGES=['orders','order','item','pipeline','inbox','priority','hold','boxes','photofind'];
 function canOpen(route){
   const lv=myLevel();
@@ -1403,7 +1404,7 @@ function navigate(hash){
 function currentRoute(){ return (location.hash.replace(/^#\/?/,'').split('/')[0])||'live'; }
 function currentParam(){ const p=location.hash.replace(/^#\/?/,'').split('/')[1]; return p?decodeURIComponent(p):null; }
 
-const ROUTE_LABELS={gstatus:'Statuses',gmsg:'Customer texts',gtax:'Sales tax',greceipt:'Receipt',gpay:'Take payment',gcust:'Customers (new)',gticket:'Tickets (new)',gprice:'Price list (new)',leads:'Leads & Calls',live:'Live',pipeline:'Pipeline',repairs:'Repairs',kpi:'Weekly KPIs',inventory:'Inventory Costs',inbox:'Inbox',boxes:'Boxes',priority:'What to Work On',costs:'Costs',photofind:'Find by Photo',hold:'On Hold',ask:'Ask Glint',attention:'Needs Attention',timeline:'Day Timeline',production:'Production',print:'Print Labels',reports:'Reports',insights:'Insights',orders:'Orders',history:'History',workers:'Workers',labels:'Labels',settings:'Settings',item:'Item',order:'Order',worker:'Worker',stat:'Live'};
+const ROUTE_LABELS={gown:'Our tickets',gstatus:'Statuses',gmsg:'Customer texts',gtax:'Sales tax',greceipt:'Receipt',gpay:'Take payment',gcust:'Customers (new)',gticket:'Tickets (new)',gprice:'Price list (new)',leads:'Leads & Calls',live:'Live',pipeline:'Pipeline',repairs:'Repairs',kpi:'Weekly KPIs',inventory:'Inventory Costs',inbox:'Inbox',boxes:'Boxes',priority:'What to Work On',costs:'Costs',photofind:'Find by Photo',hold:'On Hold',ask:'Ask Glint',attention:'Needs Attention',timeline:'Day Timeline',production:'Production',print:'Print Labels',reports:'Reports',insights:'Insights',orders:'Orders',history:'History',workers:'Workers',labels:'Labels',settings:'Settings',item:'Item',order:'Order',worker:'Worker',stat:'Live'};
 
 function renderBreadcrumb(){
   const route=currentRoute(), param=currentParam();
@@ -1422,7 +1423,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-20-b';
+const APP_VERSION='2026-12-20-c';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -1490,6 +1491,7 @@ const ROUTE_RENDERERS={
   gtax: renderGTaxPage,
   gmsg: renderGMsgPage,
   gstatus: renderGStatusPage,
+  gown: renderGOwnPage,
   timeline: renderTimelinePage,
   production: renderProductionPage,
   costs: renderCostsPage,
@@ -12508,7 +12510,7 @@ let gPin='', gCat=null, gStatus=null, gCustQ='', gCustRows=null, gCust=null, gT=
 const G_SOURCES=['WhatsApp','Phone','Email','Web'];
 const G_TAX={'NY Sales Tax':8.375,'Out Of State':0,'Tax Exempt':0};
 const G_BOXES=(()=>{ const o=[]; for(let a=1;a<=10;a++) for(let b=a;b<=10;b++) o.push(a+'/'+b); return o; })();
-const G_ROUTES=['gcust','gprice','gticket','gpay','greceipt','gtax','gmsg','gstatus'];
+const G_ROUTES=['gcust','gprice','gticket','gpay','greceipt','gtax','gmsg','gstatus','gown'];
 window.addEventListener('hashchange',()=>{ if(!G_ROUTES.includes(currentRoute())) gPin=''; });
 
 async function gCall(op, params){
@@ -13448,6 +13450,46 @@ async function gStSwitch(){
   const r=await sb('external_status?on_conflict=key,source',{method:'POST',headers:{'Prefer':'resolution=merge-duplicates,return=minimal'},body:JSON.stringify([{key:'_status_mode',source:'settings',status:to,meta:{by:meName()},updated_at:new Date().toISOString()}])});
   if(!r.ok){ toast('Could not switch'); return; }
   statusMode=to; await loadExternalStatus(); renderGStatusPage();
+}
+
+// ---------------- Our own ticket database ----------------
+// Every ticket, piece, payment and note — copied from the RepairDesk backup every 10 minutes into
+// our own tables. On switch day the copying stops and these become the real tickets (same T-numbers).
+let gOwn={st:null, chk:null, busy:''};
+async function renderGOwnPage(){
+  const el=document.getElementById('content');
+  el.innerHTML=gHead('Our tickets','Our own copy of every ticket — kept up to date from RepairDesk until we switch.')+'<div id="g-body"><div class="card"><div class="empty">Loading…</div></div></div>';
+  try{ const j=await gCall('own_status',{}); gOwn.st=j.status; }catch(e){ document.getElementById('g-body').innerHTML=`<div class="card"><div class="empty">${esc(e.message||String(e))}</div></div>`; return; }
+  gOwnDraw();
+}
+function gOwnDraw(){
+  const b=document.getElementById('g-body'); if(!b) return; const s=gOwn.st||{};
+  const ago=s.last_refresh?Math.round((Date.now()-new Date(s.last_refresh).getTime())/60000):null;
+  const tile=(n,l)=>`<div style="flex:1;min-width:110px;background:var(--surface2);border-radius:10px;padding:10px 12px"><div style="font-size:20px;font-weight:800">${n}</div><div style="font-size:12px;color:var(--ink3)">${l}</div></div>`;
+  const c=gOwn.chk;
+  b.innerHTML=`<div class="card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+      <div><div class="card-label" style="margin:0">${s.mode==='glint'?'🟢 Our tickets are the real ones (switched)':'Copying from RepairDesk every 10 minutes'}</div>
+        <div style="font-size:12.5px;color:var(--ink3);margin-top:3px">${ago==null?'Not copied yet':'Last copy '+(ago<1?'just now':ago+' min ago')} · ${s.missing?`<b style="color:var(--red)">${s.missing} RepairDesk tickets not copied yet</b>`:'every ticket in the backup is here'}</div></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" ${gOwn.busy?'disabled':''} onclick="gOwnRefresh(false)">${gOwn.busy==='r'?'Copying…':'↻ Copy changes now'}</button>
+        <button class="btn btn-gold btn-sm" ${gOwn.busy?'disabled':''} onclick="gOwnCheck()">${gOwn.busy==='c'?'Checking…':'✓ Check against RepairDesk'}</button></div></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${tile((s.tickets||0).toLocaleString(),'tickets')}${tile((s.pieces||0).toLocaleString(),'pieces')}${tile((s.extras||0).toLocaleString(),'extra charges')}${tile((s.payments||0).toLocaleString(),'payments')}${tile((s.notes||0).toLocaleString(),'notes')}${tile('T-'+(s.next_number||'—'),'next ticket number')}</div>
+    <div style="font-size:12.5px;color:var(--ink3);margin-top:8px">Highest ticket T-${esc(s.highest||'—')} · ${(s.customers_linked||0).toLocaleString()} tickets linked to a customer in our Customers list</div></div>
+    ${c?`<div class="card"><div class="card-label">Check: newest ${c.checked} tickets, ours vs RepairDesk live — ${c.matching===c.checked?'<span style="color:var(--green)">all match ✓</span>':`<span style="color:var(--red)">${c.checked-c.matching} differ</span>`}</div>
+      <div style="font-size:12px;color:var(--ink3);margin-bottom:6px">A ticket changed in the last ~15 minutes can differ until the next copy — press "Copy changes now" and check again.</div>
+      ${c.rows.map(r=>`<div style="border-top:1px solid var(--border);padding:6px 0;font-size:13px"><b>${esc(r.number)}</b> ${esc(r.customer||'')} <span style="color:var(--ink3)">${r.pieces??''} pcs · ${r.total!=null?'$'+Number(r.total).toFixed(2):''}</span>
+        <span style="float:right;font-weight:700;color:${r.ok?'var(--green)':'var(--red)'}">${r.ok?'✓ matches':'✗ differs'}</span>
+        ${r.issues&&r.issues.length?`<div style="font-size:12px;color:var(--red);margin-top:2px">${r.issues.map(esc).join('<br>')}</div>`:''}</div>`).join('')}</div>`:''}`;
+}
+async function gOwnRefresh(full){
+  gOwn.busy='r'; gOwnDraw();
+  try{ const j=await gCall('own_refresh',{full}); toast('✓ Copied '+(j.result&&j.result.copied!=null?j.result.copied+' changed tickets':'')); const s=await gCall('own_status',{}); gOwn.st=s.status; }
+  catch(e){ toast(e.message||String(e)); }
+  gOwn.busy=''; gOwnDraw();
+}
+async function gOwnCheck(){
+  gOwn.busy='c'; gOwnDraw();
+  try{ gOwn.chk=await gCall('own_check',{count:12}); }catch(e){ toast(e.message||String(e)); }
+  gOwn.busy=''; gOwnDraw();
 }
 
 </script>
