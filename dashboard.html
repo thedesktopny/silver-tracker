@@ -317,7 +317,7 @@ tr.clickable:hover td{background:var(--surface2)}
     <div class="sidebar-nav" id="sidebar-nav"></div>
     <div class="sidebar-foot">
       <div class="clk"><span class="live-dot"></span><span id="live-clock">--:--:--</span></div>
-      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-12-15-e</div>
+      <div style="font-size:9.5px;color:var(--sidebar-text);opacity:.7;margin-top:3px">build 2026-12-27-a</div>
       <div id="me-label" style="font-size:11px;color:var(--sidebar-text);margin-top:8px;line-height:1.35"></div>
       <button class="logout-btn" onclick="doLogout()">Log Out</button>
     </div>
@@ -1430,7 +1430,7 @@ function renderBreadcrumb(){
   document.getElementById('breadcrumb').innerHTML=html;
 }
 
-const APP_VERSION='2026-12-20-d';
+const APP_VERSION='2026-12-27-a';
 // A blank page tells nobody anything. Any uncaught error now shows on screen so it
 // can be read and reported instead of silently leaving a white page.
 function showDataWarning(parts){
@@ -1562,8 +1562,8 @@ function ownBanner(){
   let b=document.getElementById('own-src-banner'); const on=(()=>{ try{ return localStorage.getItem('glint_src')==='own' && statusMode!=='glint'; }catch(e){ return false; } })();
   if(!on){ if(b) b.remove(); return; }
   if(!b){ b=document.createElement('div'); b.id='own-src-banner'; b.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:10px;z-index:9999;background:#1e40af;color:#fff;font-size:12.5px;font-weight:700;padding:6px 12px;border-radius:20px;box-shadow:0 2px 8px rgba(0,0,0,.25);cursor:pointer';
-    b.title='Click to go back to RepairDesk'; b.onclick=()=>{ if(confirm('Go back to reading tickets from RepairDesk in this browser?')){ localStorage.removeItem('glint_src'); location.reload(); } }; document.body.appendChild(b); }
-  b.textContent='🗄️ Test mode: tickets come from OUR database (this browser only) — click to turn off';
+    b.title='Click to go back to RepairDesk'; b.onclick=()=>{ if(confirm('Turn practice off in this browser?')){ localStorage.removeItem('glint_src'); location.reload(); } }; document.body.appendChild(b); }
+  b.textContent='🧪 Practice: new tickets save in OUR system (this browser only) — click to turn off';
 }
 setTimeout(()=>{ try{ ownBanner(); }catch(e){} }, 1500);
 async function loadExternalStatus(){
@@ -12528,13 +12528,18 @@ const G_BOXES=(()=>{ const o=[]; for(let a=1;a<=10;a++) for(let b=a;b<=10;b++) o
 const G_ROUTES=['gcust','gprice','gticket','gpay','greceipt','gtax','gmsg','gstatus','gown'];
 window.addEventListener('hashchange',()=>{ if(!G_ROUTES.includes(currentRoute())) gPin=''; });
 
+// Practice mode ("Practice on our own system" on the Our tickets page, this browser only):
+// new tickets are saved in our own system as T-900001 and up, never in RepairDesk.
+function gPrac(){ try{ return statusMode!=='glint' && localStorage.getItem('glint_src')==='own'; }catch(e){ return false; } }
+function gIsPrac(num){ return +String(num||'').replace(/\D/g,'')>900000; }
+function gWhere(own){ return own?'our own system':'RepairDesk'; }
 async function gCall(op, params){
   if(!gPin){
     // one admin PIN covers these pages and Card payments
     if(!bcPin){ const ok=await bcAskPin(); if(!ok) throw new Error('PIN needed'); }
     gPin=bcPin;
   }
-  const r=await edgeCall({action:'g', op, params:params||{}, who:meName(), pin:gPin});
+  const r=await edgeCall({action:'g', op, params:{...(params||{}), ...(gPrac()?{practice:true}:{})}, who:meName(), pin:gPin});
   let j={}; try{ j=await r.json(); }catch(e){}
   if(r.status===403){ gPin=''; throw new Error('Wrong admin PIN'); }
   if(j.error) throw new Error(j.error);
@@ -12714,12 +12719,12 @@ async function renderGTicketPage(param){
   const el=document.getElementById('content');
   if(param && /^edit-\d+$/.test(param)){
     const rid=param.slice(5);
-    el.innerHTML=gHead('Edit ticket','Changes are saved into RepairDesk. Every piece is sent with each save, so nothing gets dropped.')+'<div id="g-body"><div class="card"><div class="empty">Loading the ticket from RepairDesk…</div></div></div>';
+    el.innerHTML=gHead('Edit ticket','Every piece is sent with each save, so nothing gets dropped.')+'<div id="g-body"><div class="card"><div class="empty">Loading the ticket…</div></div></div>';
     try{
       await gLoadCatalog();
       if(!gT || gT._for!==param){
         const r=await gCall('ticket_load',{id:rid}); const tk=r.ticket;
-        gT={_for:param, _edit:tk.rd_id, number:tk.number, removed:[], extras:tk.extras||[], invoiced:!!tk.invoiced, customer:tk.customer, customer_name:tk.customer_name, tax_class:tk.tax_class, due:tk.due, order_source:'', notes:'', sig:null,
+        gT={_for:param, _edit:tk.rd_id, own:!!tk.own, number:tk.number, removed:[], extras:tk.extras||[], invoiced:!!tk.invoiced, customer:tk.customer, customer_name:tk.customer_name, tax_class:tk.tax_class, due:tk.due, order_source:'', notes:'', sig:null,
           pieces:tk.pieces.map(x=>({line_id:x.line_id, name:x.name, services:x.services, price:x.price==null?'':String(+x.price), box:x.box, notes:x.notes, status:x.status, photo_count:x.photo_count, photos:[]}))};
         if(!gT.pieces.length) gT.pieces=[gNewPiece()];
       }
@@ -12732,7 +12737,7 @@ async function renderGTicketPage(param){
   if(param && /^new/.test(param)){
     const cid=(param.match(/^new-(\d+)/)||[])[1];
     if(!gT || gT._for!==param){ gT={_for:param, customer:null, order_source:'', tax_class:'', notes:'', due:'', pieces:[gNewPiece()], sig:null}; }
-    el.innerHTML=gHead('New ticket','Saved into RepairDesk with the next T-number — exactly as if it was made there.')+'<div id="g-body"><div class="card"><div class="empty">Loading…</div></div></div>';
+    el.innerHTML=gHead(gPrac()?'New practice ticket':'New ticket',gPrac()?'Saved in our own system with a practice number (T-900001 and up).':'Saved into RepairDesk with the next T-number — exactly as if it was made there.')+'<div id="g-body"><div class="card"><div class="empty">Loading…</div></div></div>';
     try{
       await gLoadCatalog();
       if(cid && (!gT.customer || String(gT.customer.id)!==cid)){ const r=await gCall('cust_get',{id:cid}); gT.customer=r.customer; }
@@ -12744,7 +12749,7 @@ async function renderGTicketPage(param){
   el.innerHTML=gHead('Tickets','Every ticket, newest first — search by ticket number, customer, phone, piece or status. New tickets are saved into RepairDesk with the next T-number.')+
     `<div class="card"><div style="display:flex;gap:8px;flex-wrap:wrap">
        <input id="g-tq" placeholder="Search ticket number, customer, phone, piece or status" value="${esc(gTkQ)}" style="flex:1;min-width:220px;padding:10px;font-size:15px" oninput="gTkSearchSoon(this.value)">
-       <a class="btn btn-gold" href="${h('gticket','new')}">+ New ticket</a></div>
+       <a class="btn btn-gold" href="${h('gticket','new')}">+ New ${gPrac()?'practice ':''}ticket</a></div>
        <div id="g-tres" style="margin-top:10px"><div class="empty">Loading…</div></div></div>`;
   gTkSearch(gTkQ);
 }
@@ -12756,16 +12761,16 @@ async function gTkSearch(q){
   try{
     const r=await gCall('tickets_all',{q, page:gTkPage});
     if(q!==gTkQ) return;
-    const rows=r.rows||[], tot=r.total||rows.length, made=new Set(r.made||[]);
-    const from=gTkPage*50+1, to=gTkPage*50+rows.length;
+    const prac=r.practice_rows||[], rows=prac.concat(r.rows||[]), nReal=(r.rows||[]).length, tot=r.total||nReal, made=new Set(r.made||[]);
+    const from=gTkPage*50+1, to=gTkPage*50+nReal;
     const pager=tot>50?`<div style="display:flex;gap:8px;align-items:center;justify-content:center;margin-top:10px">
         <button class="btn btn-ghost" ${gTkPage?'':'disabled'} onclick="gTkGo(-1)">‹ Back</button>
         <span style="font-size:13px;color:var(--ink2)">Page ${gTkPage+1} of ${Math.ceil(tot/50)}</span>
         <button class="btn btn-ghost" ${to<tot?'':'disabled'} onclick="gTkGo(1)">Next ›</button></div>`:'';
     el.innerHTML=!rows.length?`<div class="empty">${q?'No ticket matches “'+esc(q)+'”.':'No tickets yet.'}</div>`:
-      `<div style="font-size:12px;color:var(--ink3);margin-bottom:6px">${from}–${to} of ${tot.toLocaleString()} ${q?'found':'tickets, newest first'}</div>
+      `<div style="font-size:12px;color:var(--ink3);margin-bottom:6px">${prac.length?prac.length+' practice · ':''}${nReal?from+'–'+to+' of '+tot.toLocaleString()+' '+(q?'found':'tickets, newest first'):''}</div>
        <div style="overflow-x:auto"><table style="width:100%"><thead><tr><th>Ticket</th><th>Customer</th><th>Pieces</th><th>Status</th><th>Total</th><th>Created</th><th></th></tr></thead><tbody>
-       ${rows.map(t=>`<tr style="cursor:pointer" onclick="location.hash='${h('order',t.order_id)}'"><td><b>${esc(t.order_id||'')}</b>${made.has(t.order_id)?' <span title="Made from the new ticket screen" style="font-size:10px;font-weight:800;background:#dbeafe;color:#1e40af;border-radius:5px;padding:1px 5px">NEW</span>':''}</td>
+       ${rows.map(t=>`<tr style="cursor:pointer" onclick="location.hash='${h('order',t.order_id)}'"><td><b>${esc(t.order_id||'')}</b>${t.practice?' <span style="font-size:10px;font-weight:800;background:#1e40af;color:#fff;border-radius:5px;padding:1px 5px">PRACTICE</span>':''}${made.has(t.order_id)?' <span title="Made from the new ticket screen" style="font-size:10px;font-weight:800;background:#dbeafe;color:#1e40af;border-radius:5px;padding:1px 5px">NEW</span>':''}</td>
          <td>${esc(t.customer_name||'')}<div style="font-size:12px;color:var(--ink3)">${esc(t.mobile||'')}</div></td>
          <td style="font-size:13px">${t.pieces||0}<div style="font-size:12px;color:var(--ink3);max-width:260px">${esc(t.piece_names||'')}</div></td>
          <td style="font-size:13px">${esc(t.statuses||'')}</td><td>${esc(t.total||'')}</td><td style="font-size:13px">${gDate(t.created_at)}</td>
@@ -12820,17 +12825,17 @@ function gTDraw(){
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-ghost" onclick="gT.pieces.push(gNewPiece());gTDraw()">+ Add piece</button>
       ${gT.pieces.length&&gT.pieces[gT.pieces.length-1].name?`<button class="btn btn-ghost" onclick="const l=gT.pieces[gT.pieces.length-1];gT.pieces.push({...gNewPiece(),name:l.name,price:l.price,services:[...l.services]});gTDraw()">+ Same as last piece</button>`:''}</div>
     <div id="gt-totals" style="margin-top:10px"></div></div>
-  ${gT._edit&&(gT.extras||[]).length?`<div class="card" style="border:2px solid var(--orange)"><div style="font-weight:800">⚠️ This ticket has extra charges: ${gT.extras.map(x=>esc(x.name)+' '+gMoney(+x.price||0)).join(', ')}</div>
+  ${gT._edit&&!gT.own&&(gT.extras||[]).length?`<div class="card" style="border:2px solid var(--orange)"><div style="font-weight:800">⚠️ This ticket has extra charges: ${gT.extras.map(x=>esc(x.name)+' '+gMoney(+x.price||0)).join(', ')}</div>
     <div style="font-size:13px;margin-top:4px">RepairDesk's instructions don't say whether an edit keeps these, so to be safe this ticket can't be saved from here yet — please edit it in RepairDesk.</div></div>`
-  :gT._edit?`${gT.invoiced?`<div class="card" style="border:2px solid var(--orange)"><div style="font-size:13px">⚠️ <b>This ticket already has an invoice</b> (a payment was taken). RepairDesk does <b>not</b> update the invoice when the ticket changes — if you change prices or pieces, fix the invoice in RepairDesk too.</div></div>`:''}
-  <div class="card"><button class="btn btn-gold" style="width:100%;padding:14px;font-size:16px" onclick="gTSaveEdit(this)">💾 Save changes into RepairDesk</button>
+  :gT._edit?`${(gT.extras||[]).length?`<div class="card" style="font-size:13px">Extra charges on this ticket stay as they are: <b>${gT.extras.map(x=>esc(x.name)+' '+gMoney(+x.price||0)).join(', ')}</b></div>`:''}${gT.invoiced&&!gT.own?`<div class="card" style="border:2px solid var(--orange)"><div style="font-size:13px">⚠️ <b>This ticket already has an invoice</b> (a payment was taken). RepairDesk does <b>not</b> update the invoice when the ticket changes — if you change prices or pieces, fix the invoice in RepairDesk too.</div></div>`:''}
+  <div class="card"><button class="btn btn-gold" style="width:100%;padding:14px;font-size:16px" onclick="gTSaveEdit(this)">💾 Save changes into ${gWhere(gT.own)}</button>
     <div style="font-size:12px;color:var(--ink3);margin-top:6px;text-align:center">Each piece keeps its current status. A note “Edited in the Control Room” is added to the ticket.</div></div>`:`
   <div class="card"><div class="card-label">4 · Notes</div><textarea rows="2" style="width:100%;padding:8px" placeholder="Notes for the whole ticket" oninput="gT.notes=this.value">${esc(gT.notes)}</textarea></div>
   <div class="card"><div class="card-label">5 · Customer signature</div>
     <canvas id="gt-sig" style="width:100%;max-width:520px;height:160px;border:1px dashed var(--ink3);border-radius:10px;touch-action:none;background:#fff;display:block"></canvas>
     <button class="btn btn-ghost" style="margin-top:6px" onclick="gT.sig=null;gSigInit()">Clear signature</button></div>
-  <div class="card"><button class="btn btn-gold" style="width:100%;padding:14px;font-size:16px" onclick="gTSave(this)">💾 Save ${gT.estimate?'estimate':'ticket'} into RepairDesk</button>
-    <div style="font-size:12px;color:var(--ink3);margin-top:6px;text-align:center">RepairDesk gives it the next T-number. Status starts as ${gT.estimate?'<b>Estimate</b> — you can send it to the customer from the ticket page':'New'}.</div></div>`}`;
+  <div class="card"><button class="btn btn-gold" style="width:100%;padding:14px;font-size:16px" onclick="gTSave(this)">💾 Save ${gT.estimate?'estimate':'ticket'} into ${gWhere(gPrac())}</button>
+    <div style="font-size:12px;color:var(--ink3);margin-top:6px;text-align:center">${gPrac()?'It gets the next practice number':'RepairDesk gives it the next T-number'}. Status starts as ${gT.estimate?'<b>Estimate</b> — you can send it to the customer from the ticket page':'New'}.</div></div>`}`;
   gTTotalsDraw(); gSigInit();
   if(!c){ const i=document.getElementById('gt-cq'); if(i) i.focus(); }
 }
@@ -12916,25 +12921,25 @@ async function gTSave(btn){
         p._paths.push(r.path);
       }
     }
-    btn.textContent='Saving into RepairDesk…';
+    btn.textContent='Saving…';
     const r=await gCall('ticket_create',{ticket:{estimate:!!gT.estimate, customer_id:gT.customer.id, order_source:gT.order_source, tax_class:gT.tax_class||'NY Sales Tax', notes:gT.notes, due:gT.due, signature:gT.sig,
       pieces:pieces.map(p=>({name:p.name, price:p.price, box:p.box, notes:p.notes, services:p.services, photos:p._paths||[]}))}});
-    toast(`✅ Saved as ${r.number} in RepairDesk`+((r.warnings||[]).length?` — check the ${r.warnings.join(' and ')} on it`:''));
+    toast(`✅ Saved as ${r.number} in ${gWhere(r.own)}`+((r.warnings||[]).length?` — check the ${r.warnings.join(' and ')} on it`:''));
     gT=null;
     location.hash=h('order',r.number);
-  }catch(e){ toast('❌ '+e.message); btn.disabled=false; btn.textContent='💾 Save ticket into RepairDesk'; }
+  }catch(e){ toast('❌ '+e.message); btn.disabled=false; btn.textContent='💾 Save ticket into '+gWhere(gPrac()); }
 }
 
 function gTRemove(i){
   const p=gT.pieces[i]; if(!p) return;
-  if(p.line_id && !confirm('Remove "'+(p.name||'this piece')+'" from the ticket in RepairDesk?')) return;
+  if(p.line_id && !confirm('Remove "'+(p.name||'this piece')+'" from the ticket?')) return;
   if(p.line_id) gT.removed.push(p.line_id);
   gT.pieces.splice(i,1); gTDraw();
 }
 async function gTSaveEdit(btn){
   const pieces=gT.pieces.filter(p=>p.name.trim());
   if(!pieces.length){ toast('A ticket needs at least one piece'); return; }
-  if(gT.removed.length && !confirm(gT.removed.length+' piece(s) will be removed from '+gT.number+' in RepairDesk. Continue?')) return;
+  if(gT.removed.length && !confirm(gT.removed.length+' piece(s) will be removed from '+gT.number+'. Continue?')) return;
   btn.disabled=true;
   try{
     const total=pieces.reduce((a,p)=>a+p.photos.length,0); let n=0;
@@ -12942,10 +12947,10 @@ async function gTSaveEdit(btn){
       p._paths=p._paths||[]; n+=p._paths.length;
       for(let k=p._paths.length;k<p.photos.length;k++){ btn.textContent=`Uploading photos… ${++n} of ${total}`; const r=await gCall('photo_stage',{data:p.photos[k]}); p._paths.push(r.path); }
     }
-    btn.textContent='Saving into RepairDesk…';
+    btn.textContent='Saving…';
     const r=await gCall('ticket_update',{ticket:{rd_id:gT._edit, customer_id:gT.customer?gT.customer.id:null, tax_class:gT.tax_class, due:gT.due, removed:gT.removed,
       pieces:pieces.map(p=>({line_id:p.line_id||null, name:p.name, price:p.price, box:p.box, notes:p.notes, services:p.services, photos:p._paths||[]}))}});
-    toast(`✅ ${r.number} updated in RepairDesk`+((r.warnings||[]).length?` — check the ${r.warnings.join(', ')}`:''));
+    toast(`✅ ${r.number} updated in ${gWhere(r.own)}`+((r.warnings||[]).length?` — check the ${r.warnings.join(', ')}`:''));
     try{ delete _orderDetailCache[r.number]; }catch(e){}
     // A price changed here is on purpose — make it the agreed price so the price watch doesn't flag it
     try{
@@ -12959,7 +12964,7 @@ async function gTSaveEdit(btn){
     }catch(e){}
     gT=null;
     location.hash=h('order',r.number);
-  }catch(e){ toast('❌ '+e.message); btn.disabled=false; btn.textContent='💾 Save changes into RepairDesk'; }
+  }catch(e){ toast('❌ '+e.message); btn.disabled=false; btn.textContent='💾 Save changes into '+gWhere(gT&&gT.own); }
 }
 
 // ---------------- Take payment on a ticket ----------------
@@ -12969,7 +12974,7 @@ let gP=null;
 async function renderGPayPage(param){
   if(!isOwner()) return gNoAccess();
   const el=document.getElementById('content');
-  el.innerHTML=`<div class="page-head"><div><div class="page-title">Take payment</div><div class="page-sub">Recorded on the ticket's invoice in RepairDesk — the balance updates everywhere.</div></div>
+  el.innerHTML=`<div class="page-head"><div><div class="page-title">Take payment</div><div class="page-sub">Recorded on the ticket's invoice — the balance updates everywhere.</div></div>
     <button class="btn btn-ghost btn-sm" onclick="history.back()">← Back</button></div><div id="g-body"><div class="card"><div class="empty">Loading the ticket…</div></div></div>`;
   if(/^refund-/.test(String(param))) return renderGRefundPage(String(param).slice(7));
   try{
@@ -13032,7 +13037,8 @@ async function gPGo(){
   if(!(amt>0)){ err.textContent='Enter the amount'; return; }
   const num=gP.info.number, how=gP.how;
   if(amt>gP.info.due+0.009 && gP.info.due>0 && !confirm(gMoney(amt)+' is more than the balance due ('+gMoney(gP.info.due)+'). Continue?')) return;
-  const recNote=r=>r&&r.recorded?(r.recorded.ok?(r.recorded.already?'Already on the invoice.':'✅ Recorded on '+esc(num)+'\'s invoice in RepairDesk.'):'⚠️ Charged, but not recorded on the invoice: '+esc(r.recorded.error||'')+' — add it in RepairDesk.'):'';
+  if(gIsPrac(num) && ['card','terminal','link'].includes(how)){ err.textContent='This is a practice ticket, so real cards are turned off. Practice with Cash, Zelle or Check.'; return; }
+  const recNote=r=>r&&r.recorded?(r.recorded.ok?(r.recorded.already?'Already on the invoice.':'✅ Recorded on '+esc(num)+'\'s invoice.'):'⚠️ Charged, but not recorded on the invoice: '+esc(r.recorded.error||'')+' — add it by hand.'):'';
   try{
     if(how==='card'){
       if(!window.tokenizer){ err.textContent='The card box hasn\'t loaded yet'; return; }
@@ -13064,7 +13070,7 @@ async function gPGo(){
       if(!confirm('Record '+gMoney(amt)+' '+how+' payment on '+num+'?')) return;
       gP.busy='Recording…'; gPDraw();
       const r=await gCall('pay_record',{id:gP.rd, amount:amt.toFixed(2), method:how, notes:gP.notes});
-      gP.result={ok:true, title:'✅ '+gMoney(amt)+' '+how+' recorded on '+num, html:'Saved on the invoice in RepairDesk.'};
+      gP.result={ok:true, title:'✅ '+gMoney(amt)+' '+how+' recorded on '+num, html:'Saved on the invoice.'};
     }
   }catch(e){ gP.result={ok:false, title:'❌ '+(e.message||String(e))}; }
   gP.busy='';
@@ -13079,7 +13085,7 @@ async function renderGReceiptPage(param){
   if(!isOwner()) return gNoAccess();
   const el=document.getElementById('content');
   const kind=/^est-/.test(String(param))?'estimate':'receipt'; param=String(param).replace(/^est-/,'');
-  el.innerHTML=`<div class="page-head"><div><div class="page-title">${kind==='estimate'?'Estimate':'Receipt'}</div><div class="page-sub">Print it, or send it to the customer by text or email (sent from RepairDesk, and saved on the ticket).</div></div>
+  el.innerHTML=`<div class="page-head"><div><div class="page-title">${kind==='estimate'?'Estimate':'Receipt'}</div><div class="page-sub">Print it, or send it to the customer by text or email (saved on the ticket).</div></div>
     <button class="btn btn-ghost btn-sm" onclick="if(history.length>1)history.back();else location.hash='${h('orders')}'">← Back</button></div><div id="g-body"><div class="card"><div class="empty">Making the receipt…</div></div></div>`;
   try{ const r=await gCall('receipt',{id:param, kind}); gR={...r, kind, id:param, to_sms:r.mobile||'', to_email:r.email||'', msg:''}; gRDraw(); }
   catch(e){ document.getElementById('g-body').innerHTML=gErr(e); }
@@ -13106,7 +13112,7 @@ async function gRSend(via,btn){
   if(!String(to||'').trim()){ toast(via==='email'?'Enter an email address':'Enter a mobile number'); return; }
   if(!confirm('Send the '+gR.kind+' for '+gR.number+' by '+(via==='email'?'email to ':'text to ')+to+'?')) return;
   btn.disabled=true;
-  try{ await gCall('receipt_send',{id:gR.id, via, to, kind:gR.kind}); gR.msg=`<span style="color:var(--green);font-weight:700">✅ Sent by ${via==='email'?'email':'text'} to ${esc(to)}</span> — it's saved on the ticket in RepairDesk.`; }
+  try{ await gCall('receipt_send',{id:gR.id, via, to, kind:gR.kind}); gR.msg=`<span style="color:var(--green);font-weight:700">✅ Sent by ${via==='email'?'email':'text'} to ${esc(to)}</span> — it's saved on the ticket.`; }
   catch(e){ gR.msg=`<span style="color:var(--red)">❌ ${esc(e.message)}</span>`; }
   btn.disabled=false; gRDraw();
 }
@@ -13130,7 +13136,7 @@ async function gEstDecide(id, decision, num){
 let gF=null;
 async function renderGRefundPage(id){
   const el=document.getElementById('content');
-  el.innerHTML=`<div class="page-head"><div><div class="page-title">Refund</div><div class="page-sub">Recorded on the ticket's invoice in RepairDesk as a refund.</div></div>
+  el.innerHTML=`<div class="page-head"><div><div class="page-title">Refund</div><div class="page-sub">Recorded on the ticket's invoice as a refund.</div></div>
     <button class="btn btn-ghost btn-sm" onclick="if(history.length>1)history.back();else location.hash='${h('orders')}'">← Back</button></div><div id="g-body"><div class="card"><div class="empty">Loading…</div></div></div>`;
   try{
     const info=await gCall('pay_info',{id});
@@ -13176,7 +13182,7 @@ async function gFGo(){
       if(!j) j=await bcCall('refund',{transactionId:p.tx, amount:amt.toFixed(2)});
       const d=j.data||{}, ok=!!(d.approved||d.success);
       gF.result={ok, title:ok?(how==='void'?'✅ Voided — ':'✅ Refunded to the card — ')+gMoney(amt):'❌ '+(d.responseDescription||d.error||'Refund failed'),
-        html:ok?(j.recorded&&j.recorded.ok?'Recorded on the invoice in RepairDesk.':'⚠️ Not recorded on the invoice automatically'+(j.recorded&&j.recorded.error?': '+esc(j.recorded.error):'')+' — a flagged note was left on the ticket.'):''};
+        html:ok?(j.recorded&&j.recorded.ok?'Recorded on the invoice.':'⚠️ Not recorded on the invoice automatically'+(j.recorded&&j.recorded.error?': '+esc(j.recorded.error):'')+' — a flagged note was left on the ticket.'):''};
     }else{
       await gCall('refund_record',{id:gF.id, amount:amt.toFixed(2), method:p.method, notes:gF.reason});
       gF.result={ok:true, title:'✅ Refund of '+gMoney(amt)+' recorded on '+num, html:'Give the money back to the customer ('+esc(p.method||'')+').'};
@@ -13470,12 +13476,23 @@ async function gStSwitch(){
 // ---------------- Our own ticket database ----------------
 // Every ticket, piece, payment and note — copied from the RepairDesk backup every 10 minutes into
 // our own tables. On switch day the copying stops and these become the real tickets (same T-numbers).
-let gOwn={st:null, chk:null, busy:''};
+let gOwn={st:null, chk:null, busy:'', prac:[], pracErr:''};
 async function renderGOwnPage(){
   const el=document.getElementById('content');
   el.innerHTML=gHead('Our tickets','Our own copy of every ticket — kept up to date from RepairDesk until we switch.')+'<div id="g-body"><div class="card"><div class="empty">Loading…</div></div></div>';
   try{ const j=await gCall('own_status',{}); gOwn.st=j.status; }catch(e){ document.getElementById('g-body').innerHTML=`<div class="card"><div class="empty">${esc(e.message||String(e))}</div></div>`; return; }
+  await gPracLoad();
   gOwnDraw();
+}
+async function gPracLoad(){
+  gOwn.prac=[]; gOwn.pracErr=''; if(!gPrac()) return;
+  try{ gOwn.prac=(await gCall('practice_list',{})).rows||[]; }catch(e){ gOwn.pracErr=e.message||String(e); }
+}
+async function gPracClear(){
+  if(!confirm('Delete all '+gOwn.prac.length+' practice tickets, with their labels and scans? Real tickets are not touched.')) return;
+  gOwn.busy='p'; gOwnDraw();
+  try{ const r=await gCall('practice_clear',{}); toast('🗑 '+r.removed+' practice tickets deleted'); try{ await loadStageEvents(); }catch(e){} }catch(e){ toast('❌ '+e.message); }
+  gOwn.busy=''; await gPracLoad(); gOwnDraw();
 }
 function gOwnDraw(){
   const b=document.getElementById('g-body'); if(!b) return; const s=gOwn.st||{};
@@ -13489,9 +13506,14 @@ function gOwnDraw(){
         <button class="btn btn-gold btn-sm" ${gOwn.busy?'disabled':''} onclick="gOwnCheck()">${gOwn.busy==='c'?'Checking…':'✓ Check against RepairDesk'}</button></div></div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">${tile((s.tickets||0).toLocaleString(),'tickets')}${tile((s.pieces||0).toLocaleString(),'pieces')}${tile((s.extras||0).toLocaleString(),'extra charges')}${tile((s.payments||0).toLocaleString(),'payments')}${tile((s.notes||0).toLocaleString(),'notes')}${tile('T-'+(s.next_number||'—'),'next ticket number')}</div>
     <div style="font-size:12.5px;color:var(--ink3);margin-top:8px">Highest ticket T-${esc(s.highest||'—')} · ${(s.customers_linked||0).toLocaleString()} tickets linked to a customer in our Customers list</div></div>
-    <div class="card"><div class="card-label">Try the Control Room on our tickets</div>
-      <div style="font-size:13px;margin-bottom:8px">Turn this on to run <b>this browser only</b> on our own database — ticket pages, lists, search, <b>printing labels and scanning</b>. Staff and other computers keep using RepairDesk. Status changes and notes still go to RepairDesk until switch day.</div>
-      <label style="display:flex;gap:8px;align-items:center;font-weight:700;font-size:14px"><input type="checkbox" ${(()=>{try{return localStorage.getItem('glint_src')==='own'}catch(e){return false}})()?'checked':''} onchange="gOwnUseHere(this.checked)"> Use our tickets in this browser (test)</label></div>
+    ${s.mode==='glint'?'':`<div class="card" style="border:2px solid #1e40af"><div class="card-label">🧪 Practice on our own system</div>
+      <div style="font-size:13px;margin-bottom:8px">Turn this on in <b>this browser only</b>, then make tickets, edit them, change statuses, take cash or Zelle payments, refund, print labels and receipts — all <b>without RepairDesk</b>. Practice tickets get numbers from <b>T-900001</b>. Everyone else keeps working as usual.</div>
+      <label style="display:flex;gap:8px;align-items:center;font-weight:700;font-size:14px"><input type="checkbox" style="width:auto" ${gPrac()?'checked':''} onchange="gOwnUseHere(this.checked)"> Practice in this browser</label>
+      ${gPrac()?`<div style="font-size:12.5px;color:var(--ink3);margin-top:6px">Careful: if you open a <b>real</b> ticket here and change it, the change still goes to RepairDesk. Labels and scans of practice pieces show for everyone until you delete the practice tickets.</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px"><a class="btn btn-gold btn-sm" href="${h('gticket','new')}">+ New practice ticket</a>
+        ${(gOwn.prac||[]).length?`<button class="btn btn-ghost btn-sm" ${gOwn.busy?'disabled':''} onclick="gPracClear()">🗑 Delete all practice tickets</button>`:''}</div>
+      ${gOwn.pracErr?`<div style="color:var(--red);font-size:13px;margin-top:8px">${esc(gOwn.pracErr)}</div>`:''}
+      ${(gOwn.prac||[]).map(t=>`<div style="border-top:1px solid var(--border);padding:8px 0;font-size:13px;display:flex;gap:10px;flex-wrap:wrap;cursor:pointer" onclick="location.hash='${h('order',t.number)}'"><b>${esc(t.number)}</b><span>${esc(t.customer||'')}</span><span style="color:var(--ink3)">${t.pieces} pcs · ${esc(t.total||'')} · paid ${esc(t.paid||'$0.00')}</span></div>`).join('')}`:''}</div>`}
     ${c?`<div class="card"><div class="card-label">Check: newest ${c.checked} tickets, ours vs RepairDesk live — ${c.matching===c.checked?'<span style="color:var(--green)">all match ✓</span>':`<span style="color:var(--red)">${c.checked-c.matching} differ</span>`}</div>
       <div style="font-size:12px;color:var(--ink3);margin-bottom:6px">A ticket changed in the last ~15 minutes can differ until the next copy — press "Copy changes now" and check again.</div>
       ${c.rows.map(r=>`<div style="border-top:1px solid var(--border);padding:6px 0;font-size:13px"><b>${esc(r.number)}</b> ${esc(r.customer||'')} <span style="color:var(--ink3)">${r.pieces??''} pcs · ${r.total!=null?'$'+Number(r.total).toFixed(2):''}</span>
@@ -13511,9 +13533,8 @@ async function gOwnCheck(){
 }
 function gOwnUseHere(on){
   try{ if(on) localStorage.setItem('glint_src','own'); else localStorage.removeItem('glint_src'); }catch(e){}
-  toast(on?'Test mode on — reloading with our tickets':'Back to RepairDesk — reloading'); setTimeout(()=>location.reload(),600);
+  toast(on?'Practice on — reloading':'Practice off — reloading'); setTimeout(()=>location.reload(),600);
 }
-
 </script>
 </body>
 </html>
